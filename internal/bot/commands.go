@@ -382,6 +382,10 @@ func (b *Bot) handleRepoQuery(ctx context.Context, evt *event.Event, repo forge.
 // bot lists just the game titles so it doesn't flood the room.
 const maxListed = 15
 
+// maxListAll is how many repositories a reply lists with links when the user
+// explicitly asks for all of them.
+const maxListAll = 100
+
 // maxTitles caps the titles-only summary.
 const maxTitles = 40
 
@@ -425,19 +429,27 @@ func (b *Bot) handleQuery(ctx context.Context, evt *event.Event, intent *llm.Int
 		b.reply(ctx, evt, formatCount(entries, toolkits, intent))
 		return
 	}
-	var msg string
-	switch {
-	case len(entries) == 0:
-		msg = noMatch(intent)
-	case len(entries) > maxListed:
-		msg = formatTitles(entries)
-	default:
-		msg = formatEntries(entries)
-	}
+	msg := formatResult(entries, intent, len(titles) > 0)
 	if otherKinds {
 		msg = strings.TrimSuffix(noMatch(intent), ".") + ", but there's this:\n\n" + msg
 	}
 	b.reply(ctx, evt, msg+toolkitsHint(toolkits, len(entries) > 0))
+}
+
+// formatResult renders a search result: links for a small result, or for up to
+// maxListAll entries when the user asked for all of them; otherwise just the titles.
+func formatResult(entries []store.Entry, intent *llm.Intent, namedGames bool) string {
+	switch {
+	case len(entries) == 0:
+		return noMatch(intent)
+	case intent.ListAll && len(entries) > maxListAll:
+		return formatEntries(entries[:maxListAll]) + fmt.Sprintf(
+			"\n…and %d more of %d. Narrow it down by system, kind or platform to see the rest.", len(entries)-maxListAll, len(entries))
+	case !intent.ListAll && len(entries) > maxListed:
+		return formatTitles(entries, namedGames)
+	default:
+		return formatEntries(entries)
+	}
 }
 
 // search applies a query's filters (titles, original systems, kind, target
@@ -523,7 +535,9 @@ func noMatch(intent *llm.Intent) string {
 }
 
 // formatTitles summarizes a large result as game titles (or toolkit systems) only.
-func formatTitles(entries []store.Entry) string {
+// namedGames says the user already asked about specific games, so the hint
+// suggests other ways to narrow the result instead of naming a game.
+func formatTitles(entries []store.Entry, namedGames bool) string {
 	var groups []string
 	for _, e := range entries {
 		if h := heading(e); !slices.Contains(groups, h) {
@@ -535,7 +549,11 @@ func formatTitles(entries []store.Entry) string {
 	if entries[0].Kind == store.KindToolkit {
 		what, ask = "systems", "system" // a large result is all toolkits or none
 	}
-	fmt.Fprintf(&sb, "%d repositories for %d %s match. Ask about a specific %s for the links.\n\n", len(entries), len(groups), what, ask)
+	hint := fmt.Sprintf("Ask about a specific %s for the links, or ask me to list all of them.", ask)
+	if namedGames {
+		hint = "Narrow it down by system, kind or platform for the links, or ask me to list all of them."
+	}
+	fmt.Fprintf(&sb, "%d repositories for %d %s match. %s\n\n", len(entries), len(groups), what, hint)
 	for i, g := range groups {
 		if i == maxTitles {
 			fmt.Fprintf(&sb, "- …and %d more\n", len(groups)-maxTitles)

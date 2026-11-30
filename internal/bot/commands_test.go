@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -41,9 +42,31 @@ func TestFormatTitles(t *testing.T) {
 	for i := range 50 {
 		entries = append(entries, store.Entry{Game: string(rune('A'+i%26)) + "game", OriginalSystem: "N64", RepoURL: string(rune('a' + i))})
 	}
-	out := formatTitles(entries)
+	out := formatTitles(entries, false)
 	if !strings.Contains(out, "50 repositories for 26 games") || strings.Contains(out, "more") {
 		t.Errorf("unexpected summary:\n%s", out)
+	}
+}
+
+func TestFormatResultListAll(t *testing.T) {
+	gta := func(n int) []store.Entry {
+		var out []store.Entry
+		for i := range n {
+			out = append(out, store.Entry{Game: "Grand Theft Auto VI", OriginalSystem: "Xbox", Kind: "recomp", RepoURL: fmt.Sprintf("https://x/%03d", i)})
+		}
+		return out
+	}
+	out := formatResult(gta(22), &llm.Intent{}, true)
+	if strings.Contains(out, "https://") || !strings.Contains(out, "Narrow it down by system") || strings.Contains(out, "specific game") {
+		t.Errorf("summary without list_all:\n%s", out)
+	}
+	out = formatResult(gta(22), &llm.Intent{ListAll: true}, true)
+	if strings.Count(out, "https://") != 22 || strings.Contains(out, "more") {
+		t.Errorf("list_all, 22 entries:\n%s", out)
+	}
+	out = formatResult(gta(130), &llm.Intent{ListAll: true}, true)
+	if strings.Count(out, "https://") != maxListAll || !strings.Contains(out, "…and 30 more of 130") {
+		t.Errorf("list_all, 130 entries:\n%s", out)
 	}
 }
 

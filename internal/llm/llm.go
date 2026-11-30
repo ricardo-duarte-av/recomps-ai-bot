@@ -111,7 +111,7 @@ Distinguish the original system (where the game came FROM) from target platforms
 For queries only, you are given the games currently in the list as "Title | Original system" lines. A line titled "` + store.ToolkitTitle + `" means the list has toolkits for that system; it is not a game.
 - titles: the exact titles (the part before " | ", copied character-for-character) of the games the user asks about, never "` + store.ToolkitTitle + `". Account for accents, abbreviations, subtitles, numbering and regional names ("Pokemon" == "Pokémon", "OoT" and "Zelda 64" == "Ocarina of Time"). A series name without a specific entry ("Zelda") matches every entry in the series. [] if the user didn't ask about specific games or none match.
 - systems: the exact original systems (the part after " | ", copied character-for-character) the user asks about, e.g. "N64 decomps" => every spelling of Nintendo 64 in the list. [] if not asked or none match.
-- list_all: true only if the user explicitly asks to see the whole list ("what's in the list?", "list everything").
+- list_all: true if the user explicitly asks to see every entry, of the whole list or of what matches their filters ("what's in the list?", "list everything", "list all entries for GTA", "show me every N64 decomp", "all repos for Zelda"). False for a plain question about a game or system ("do you have Zelda?").
 - count: true if the user asks how many entries match rather than which ones ("how many decomps?", "how many recomps from PS4?", "how many entries support Linux?", "number of N64 games in the list"). Counting questions are queries; put their filters in the fields above as usual ("support Linux" => oses ["linux"], "from PS4" => original_system and systems).
 - group_by: if the user asks for a breakdown or a ranking, what to break the results down by: "kind" (recomps vs decomps vs reimpls), "system" (original console, e.g. "per console", "which system has the most recomps?"), "platform" (target platforms, e.g. "by OS", "which platform is best supported?") or "game" ("which game has the most ports?"); otherwise "".
 For add/remove, leave titles and systems empty, list_all and count false and group_by "".
@@ -183,7 +183,7 @@ func (c *Client) ParseIntent(ctx context.Context, message string, known []string
 		"oses":            osesProp("Target platforms (OSes or consoles) mentioned"),
 		"titles":          map[string]any{"type": "array", "description": "Query: exact known titles asked about", "items": map[string]any{"type": "string"}},
 		"systems":         map[string]any{"type": "array", "description": "Query: exact known original systems asked about", "items": map[string]any{"type": "string"}},
-		"list_all":        map[string]any{"type": "boolean", "description": "Query: user explicitly asks for the whole list"},
+		"list_all":        map[string]any{"type": "boolean", "description": "Query: user explicitly asks to see every matching entry"},
 		"count":           map[string]any{"type": "boolean", "description": "Query: user asks how many entries match"},
 		"group_by":        enumProp("Query: breakdown requested, or empty", append(slices.Clone(GroupBys), "")...),
 	})
