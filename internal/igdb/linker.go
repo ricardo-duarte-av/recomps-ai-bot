@@ -275,3 +275,13 @@ func (l *Linker) Image(ctx context.Context, pageURL string) (*Image, error) {
 	}
 	return l.client.Image(ctx, pageURL)
 }
+
+// LargeImage returns the picture for an IGDB game or platform page at up to
+// 1920x1080, straight from IGDB; see Client.LargeImage. It returns nil when
+// there's none or IGDB isn't configured.
+func (l *Linker) LargeImage(ctx context.Context, pageURL string) (*Image, error) {
+	if l == nil || pageURL == "" {
+		return nil, nil
+	}
+	return l.client.LargeImage(ctx, pageURL)
+}

@@ -3,6 +3,7 @@ module github.com/ricardo-duarte-av/recomps-ai-bot
 go 1.26.0
 
 require (
+	github.com/buckket/go-blurhash v1.1.0
 	github.com/openai/openai-go/v3 v3.99.0
 	github.com/rs/zerolog v1.35.1
 	go.mau.fi/util v0.11.0

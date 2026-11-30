@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/buckket/go-blurhash"
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/crypto/attachment"
@@ -18,6 +19,7 @@ import (
 	"maunium.net/go/mautrix/format"
 	"maunium.net/go/mautrix/id"
 
+	"github.com/ricardo-duarte-av/recomps-ai-bot/internal/igdb"
 	"github.com/ricardo-duarte-av/recomps-ai-bot/internal/oses"
 	"github.com/ricardo-duarte-av/recomps-ai-bot/internal/store"
 )
@@ -133,42 +135,92 @@ func (b *Bot) announce(ctx context.Context, e store.Entry, credit string) {
 }
 
 // withIGDBImage turns a text message into an image of the IGDB page's game or
-// platform with the text as its caption. It returns nil when there's no image.
+// platform with the text as its caption. It posts IGDB's large picture with
+// the small one as its thumbnail and blurhash source; when the large one
+// can't be had or isn't bigger, the small one alone. It returns nil when
+// there's no image.
 func (b *Bot) withIGDBImage(ctx context.Context, caption event.MessageEventContent, page string) (*event.MessageEventContent, error) {
 	if b.igdb == nil || page == "" {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	img, err := b.igdb.Image(ctx, page)
-	if err != nil || img == nil {
+	thumb, err := b.igdb.Image(ctx, page)
+	if err != nil || thumb == nil {
 		return nil, err
 	}
-	content := caption
-	content.MsgType = event.MsgImage
-	content.FileName = img.FileName
-	content.Info = &event.FileInfo{MimeType: img.MimeType, Size: len(img.Data)}
-	if cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data)); err == nil {
-		content.Info.Width, content.Info.Height = cfg.Width, cfg.Height
+	thumbInfo, thumbPixels := imageInfo(thumb)
+	main, mainInfo := thumb, thumbInfo
+	if large, err := b.igdb.LargeImage(ctx, page); err != nil {
+		zerolog.Ctx(ctx).Warn().Err(err).Str("page", page).Msg("Failed to get large IGDB image; posting the small one")
+	} else if large != nil {
+		if info, _ := imageInfo(large); info.Width > thumbInfo.Width || info.Height > thumbInfo.Height {
+			main, mainInfo = large, info
+		}
 	}
 
+	content := caption
+	content.MsgType = event.MsgImage
+	content.FileName = main.FileName
+	content.Info = mainInfo
+	if thumbPixels != nil {
+		hash, err := blurhashOf(thumbPixels)
+		if err != nil {
+			zerolog.Ctx(ctx).Warn().Err(err).Str("page", page).Msg("Failed to compute blurhash")
+		}
+		content.Info.Blurhash, content.Info.AnoaBlurhash = hash, hash
+	}
+	encrypted := b.isEncrypted(ctx, b.announceRoom)
+	if content.URL, content.File, err = b.uploadImage(ctx, main, encrypted); err != nil {
+		return nil, err
+	}
+	if main != thumb {
+		if content.Info.ThumbnailURL, content.Info.ThumbnailFile, err = b.uploadImage(ctx, thumb, encrypted); err != nil {
+			return nil, err
+		}
+		content.Info.ThumbnailInfo = thumbInfo
+	}
+	return &content, nil
+}
+
+// imageInfo describes img for an event, and decodes it (nil when it can't).
+func imageInfo(img *igdb.Image) (*event.FileInfo, image.Image) {
+	info := &event.FileInfo{MimeType: img.MimeType, Size: len(img.Data)}
+	pixels, _, err := image.Decode(bytes.NewReader(img.Data))
+	if err != nil {
+		return info, nil
+	}
+	info.Width, info.Height = pixels.Bounds().Dx(), pixels.Bounds().Dy()
+	return info, pixels
+}
+
+// blurhashOf is the blurhash of img, with more components along its longer side.
+func blurhashOf(img image.Image) (string, error) {
+	x, y := 4, 3
+	if img.Bounds().Dy() > img.Bounds().Dx() {
+		x, y = 3, 4
+	}
+	return blurhash.Encode(x, y, img)
+}
+
+// uploadImage uploads img, encrypted when the room is, and returns where it is
+// as an event's url or file.
+func (b *Bot) uploadImage(ctx context.Context, img *igdb.Image, encrypted bool) (id.ContentURIString, *event.EncryptedFileInfo, error) {
 	data, mime := img.Data, img.MimeType
 	var file *attachment.EncryptedFile
-	if b.isEncrypted(ctx, b.announceRoom) {
+	if encrypted {
 		file = attachment.NewEncryptedFile()
 		data = file.Encrypt(data)
 		mime = "application/octet-stream"
 	}
 	resp, err := b.client.UploadMedia(ctx, mautrix.ReqUploadMedia{ContentBytes: data, ContentType: mime, FileName: img.FileName})
 	if err != nil {
-		return nil, fmt.Errorf("uploading image: %w", err)
+		return "", nil, fmt.Errorf("uploading image: %w", err)
 	}
 	if file != nil {
-		content.File = &event.EncryptedFileInfo{EncryptedFile: *file, URL: resp.ContentURI.CUString()}
-	} else {
-		content.URL = resp.ContentURI.CUString()
+		return "", &event.EncryptedFileInfo{EncryptedFile: *file, URL: resp.ContentURI.CUString()}, nil
 	}
-	return &content, nil
+	return resp.ContentURI.CUString(), nil, nil
 }
 
 // isEncrypted reports whether room has encryption enabled.

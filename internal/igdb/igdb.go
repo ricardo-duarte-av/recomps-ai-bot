@@ -402,41 +402,62 @@ type imageRef struct {
 }
 
 // imageSizes are the IGDB image sizes picked for each kind of picture: small
-// enough for a chat message, big enough to recognize the game.
+// enough for a chat thumbnail and the web page, big enough to recognize the
+// game. Announcements post sizeLarge, with these as its thumbnail.
 const (
 	sizeCover      = "t_cover_big"      // 264x374
 	sizeScreenshot = "t_screenshot_med" // 569x320
 	sizeLogo       = "t_logo_med"       // 284x160
+	sizeLarge      = "t_1080p"          // fits in 1920x1080, keeping the aspect ratio
 	imageBaseURL   = "https://images.igdb.com/igdb/image/upload/"
 	maxImageBytes  = 5 << 20
 )
+
+// picture is an IGDB image picked for a page, with the size to show it at.
+type picture struct {
+	imageID, size, ext string
+}
+
+// link is the picture's URL at size ("" for none).
+func (p picture) link(size string) string {
+	if p.imageID == "" {
+		return ""
+	}
+	return imageBaseURL + size + "/" + url.PathEscape(p.imageID) + "." + p.ext
+}
 
 // ImageURL picks the best picture for an IGDB game or platform page (as
 // returned by GameURL or PlatformURL): for a game its cover, else the cover of
 // the game it's a version or part of, else official artwork, else a
 // screenshot; for a platform its logo. It returns "" when there's none.
 func (c *Client) ImageURL(ctx context.Context, pageURL string) (string, error) {
+	p, err := c.picture(ctx, pageURL)
+	return p.link(p.size), err
+}
+
+// picture picks the picture for pageURL; see ImageURL.
+func (c *Client) picture(ctx context.Context, pageURL string) (picture, error) {
 	kind, slug := pageSlug(pageURL)
 	switch kind {
 	case "games":
-		return c.gameImageURL(ctx, fmt.Sprintf(`slug = "%s"`, escape(slug)))
+		return c.gamePicture(ctx, fmt.Sprintf(`slug = "%s"`, escape(slug)))
 	case "platforms":
 		var plats []struct {
 			Logo *imageRef `json:"platform_logo"`
 		}
 		q := fmt.Sprintf(`fields platform_logo.image_id; where slug = "%s"; limit 1;`, escape(slug))
 		if err := c.query(ctx, "platforms", q, &plats); err != nil || len(plats) == 0 {
-			return "", err
+			return picture{}, err
 		}
 		if l := plats[0].Logo; l != nil && l.ImageID != "" {
-			return imageLink(sizeLogo, l.ImageID, "png"), nil // logos often have transparency
+			return picture{l.ImageID, sizeLogo, "png"}, nil // logos often have transparency
 		}
 	}
-	return "", nil
+	return picture{}, nil
 }
 
-// gameImageURL picks the best picture of the game matching the where clause; see ImageURL.
-func (c *Client) gameImageURL(ctx context.Context, where string) (string, error) {
+// gamePicture picks the best picture of the game matching the where clause; see ImageURL.
+func (c *Client) gamePicture(ctx context.Context, where string) (picture, error) {
 	var games []struct {
 		Cover         *imageRef  `json:"cover"`
 		Artworks      []imageRef `json:"artworks"`
@@ -450,51 +471,61 @@ func (c *Client) gameImageURL(ctx context.Context, where string) (string, error)
 	}
 	q := `fields cover.image_id,artworks.image_id,screenshots.image_id,version_parent.cover.image_id,parent_game.cover.image_id; where ` + where + `; limit 1;`
 	if err := c.query(ctx, "games", q, &games); err != nil || len(games) == 0 {
-		return "", err
+		return picture{}, err
 	}
 	g := games[0]
 	switch {
 	case g.Cover != nil && g.Cover.ImageID != "":
-		return imageLink(sizeCover, g.Cover.ImageID, "jpg"), nil
+		return picture{g.Cover.ImageID, sizeCover, "jpg"}, nil
 	case g.VersionParent != nil && g.VersionParent.Cover != nil && g.VersionParent.Cover.ImageID != "":
-		return imageLink(sizeCover, g.VersionParent.Cover.ImageID, "jpg"), nil
+		return picture{g.VersionParent.Cover.ImageID, sizeCover, "jpg"}, nil
 	case g.ParentGame != nil && g.ParentGame.Cover != nil && g.ParentGame.Cover.ImageID != "":
-		return imageLink(sizeCover, g.ParentGame.Cover.ImageID, "jpg"), nil
+		return picture{g.ParentGame.Cover.ImageID, sizeCover, "jpg"}, nil
 	case len(g.Artworks) > 0 && g.Artworks[0].ImageID != "":
-		return imageLink(sizeScreenshot, g.Artworks[0].ImageID, "jpg"), nil
+		return picture{g.Artworks[0].ImageID, sizeScreenshot, "jpg"}, nil
 	case len(g.Screenshots) > 0 && g.Screenshots[0].ImageID != "":
-		return imageLink(sizeScreenshot, g.Screenshots[0].ImageID, "jpg"), nil
+		return picture{g.Screenshots[0].ImageID, sizeScreenshot, "jpg"}, nil
 	}
-	return "", nil
-}
-
-func imageLink(size, imageID, ext string) string {
-	return imageBaseURL + size + "/" + url.PathEscape(imageID) + "." + ext
+	return picture{}, nil
 }
 
 // Image downloads the best picture for an IGDB game or platform page (see
 // ImageURL). It returns nil when there's no picture.
 func (c *Client) Image(ctx context.Context, pageURL string) (*Image, error) {
-	link, err := c.ImageURL(ctx, pageURL)
-	if err != nil || link == "" {
+	return c.pageImage(ctx, pageURL, false)
+}
+
+// LargeImage is Image at up to 1920x1080, for posting with Image as its
+// thumbnail.
+func (c *Client) LargeImage(ctx context.Context, pageURL string) (*Image, error) {
+	return c.pageImage(ctx, pageURL, true)
+}
+
+func (c *Client) pageImage(ctx context.Context, pageURL string, large bool) (*Image, error) {
+	p, err := c.picture(ctx, pageURL)
+	if err != nil || p.imageID == "" {
 		return nil, err
+	}
+	size := p.size
+	if large {
+		size = sizeLarge
 	}
 	// IGDB numbers repeated slugs ("medievil--1"); the file name doesn't need that.
 	_, slug := pageSlug(pageURL)
 	if base, _, ok := strings.Cut(slug, "--"); ok && base != "" {
 		slug = base
 	}
-	return c.download(ctx, link, slug)
+	return c.download(ctx, p.link(size), slug)
 }
 
 // GameImage downloads the best picture of IGDB game id (see ImageURL). It
 // returns nil when there's no picture.
 func (c *Client) GameImage(ctx context.Context, id int64) (*Image, error) {
-	link, err := c.gameImageURL(ctx, "id = "+strconv.FormatInt(id, 10))
-	if err != nil || link == "" {
+	p, err := c.gamePicture(ctx, "id = "+strconv.FormatInt(id, 10))
+	if err != nil || p.imageID == "" {
 		return nil, err
 	}
-	return c.download(ctx, link, "igdb-"+strconv.FormatInt(id, 10))
+	return c.download(ctx, p.link(p.size), "igdb-"+strconv.FormatInt(id, 10))
 }
 
 // download fetches an IGDB image, naming it name plus the link's extension.

@@ -232,6 +232,19 @@ func TestImageURL(t *testing.T) {
 	}
 }
 
+func TestPictureLinks(t *testing.T) {
+	p := picture{"co1", sizeCover, "jpg"}
+	if got, want := p.link(p.size), "https://images.igdb.com/igdb/image/upload/t_cover_big/co1.jpg"; got != want {
+		t.Errorf("thumbnail link = %q, want %q", got, want)
+	}
+	if got, want := p.link(sizeLarge), "https://images.igdb.com/igdb/image/upload/t_1080p/co1.jpg"; got != want {
+		t.Errorf("large link = %q, want %q", got, want)
+	}
+	if got := (picture{}).link(sizeLarge); got != "" {
+		t.Errorf("link of no picture = %q, want empty", got)
+	}
+}
+
 // TestLinkerCovers checks that sync stores game IDs (also for links cached
 // before IDs were), caches covers once, and serves announcement images from
 // the cache.
