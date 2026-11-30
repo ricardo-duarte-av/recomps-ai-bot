@@ -44,6 +44,26 @@ func key(s string) string {
 	return b.String()
 }
 
+// romanNumerals are the numerals titleKey reads as numbers. "I" and "X" are
+// left out: they're as often a letter ("Mega Man X" isn't "Mega Man 10").
+var romanNumerals = map[string]string{
+	"ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7", "viii": "8", "ix": "9",
+	"xi": "11", "xii": "12", "xiii": "13", "xiv": "14", "xv": "15", "xvi": "16",
+	"xvii": "17", "xviii": "18", "xix": "19", "xx": "20",
+}
+
+// titleKey is key for game titles, with standalone Roman numerals written as
+// numbers, so "Grand Theft Auto VI" and "Grand Theft Auto 6" compare equal.
+func titleKey(s string) string {
+	words := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	for i, w := range words {
+		if n, ok := romanNumerals[w]; ok {
+			words[i] = n
+		}
+	}
+	return strings.Join(words, "")
+}
+
 // matchSystem finds the IGDB platforms for an original system. single reports
 // whether system names one system (possibly with fallbacks, the first being
 // the best), rather than a list like "Windows, PlayStation 3, Xbox 360".

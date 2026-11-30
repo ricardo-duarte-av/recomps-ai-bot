@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -293,7 +294,7 @@ func TestLinkerCovers(t *testing.T) {
 		}
 	}
 	// Linked before IDs were stored.
-	if err := st.SetIGDBLink(ctx, store.IGDBGameKey("Old Game", "PlayStation 2"), "https://www.igdb.com/games/old-game", 0); err != nil {
+	if err := st.SetIGDBLink(ctx, store.IGDBGameKey("Old Game", "PlayStation 2"), "https://www.igdb.com/games/old-game", 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	l := NewLinker(c, st, zerolog.Nop())
@@ -335,4 +336,146 @@ func (rw rewriteImages) RoundTrip(r *http.Request) (*http.Response, error) {
 		r.URL, r.Host = u, u.Host
 	}
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestBestGameExact(t *testing.T) {
+	games := []Game{
+		{ID: 1, Name: "Super Street Fighter II Turbo", TotalRatingCount: 100},
+		{ID: 2, Name: "Street Fighter II: The World Warrior", AlternativeNames: []struct {
+			Name string `json:"name"`
+		}{{Name: "Street Fighter 2"}}},
+		{ID: 3, Name: "Grand Theft Auto VI"},
+		{ID: 4, Name: "Mega Man X"},
+		{ID: 5, Name: "Mega Man 10"},
+	}
+	for _, tc := range []struct {
+		title string
+		id    int
+		exact bool
+	}{
+		{"Grand Theft Auto 6", 3, true},
+		{"grand theft auto vi", 3, true},
+		{"Street Fighter II", 2, true}, // alternative name, with the numeral read as a number
+		{"Super Street Fighter 2 Turbo", 1, true},
+		{"Street Fighter II Turbo", 1, false}, // only contained in a longer title
+		{"Mega Man X", 4, true},
+		{"Mega Man 10", 5, true},
+	} {
+		g := bestGame(slices.Clone(games), tc.title, false)
+		if g == nil || g.ID != tc.id || g.Exact != tc.exact {
+			t.Errorf("bestGame(%q) = %+v; want ID %d, exact %v", tc.title, g, tc.id, tc.exact)
+		}
+	}
+}
+
+func TestLinkerRenamesToIGDBTitle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+		switch {
+		case r.URL.Path == "/token":
+			w.Write([]byte(`{"access_token":"t","expires_in":3600}`))
+		case r.URL.Path == "/v4/platforms":
+			json.NewEncoder(w).Encode(testPlatforms)
+		case strings.Contains(q, `search "Grand Theft Auto 6"`), strings.Contains(q, `search "Grand Theft Auto VI"`):
+			w.Write([]byte(`[{"id":7,"name":"Grand Theft Auto VI","slug":"grand-theft-auto-vi","platforms":[169]}]`))
+		case strings.Contains(q, `search "Pokémon Scarlet & Violet"`):
+			w.Write([]byte(`[]`))
+		case strings.Contains(q, `search "Pokémon Scarlet"`):
+			w.Write([]byte(`[{"id":8,"name":"Pokémon Scarlet","slug":"pokemon-scarlet","platforms":[130]}]`))
+		default:
+			w.Write([]byte(`[]`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := New("id", "secret")
+	c.apiURL, c.tokenURL = srv.URL+"/v4/", srv.URL+"/token"
+	st, err := store.Open(filepath.Join(t.TempDir(), "rename.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	for _, e := range []store.Entry{
+		{RepoURL: "https://github.com/a/six", Game: "Grand Theft Auto 6", OriginalSystem: "Xbox Series X/S", Kind: "recomp", OSes: []string{"windows", "linux"}},
+		{RepoURL: "https://github.com/a/six2", Game: "Grand Theft Auto 6", OriginalSystem: "Xbox Series X/S", Kind: "recomp", OSes: []string{"windows"}},
+		{RepoURL: "https://github.com/a/vi", Game: "Grand Theft Auto VI", OriginalSystem: "Xbox Series X/S", Kind: "recomp", OSes: []string{"windows"}},
+		{RepoURL: "https://github.com/a/sv", Game: "Pokémon Scarlet & Violet", OriginalSystem: "Nintendo Switch", Kind: "decomp", OSes: []string{"linux"}},
+	} {
+		if err := st.Add(ctx, e, "@mod:x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := NewLinker(c, st, zerolog.Nop())
+	l.sync(ctx)
+	if n := l.stats.renamed.Load(); n != 1 {
+		t.Errorf("renamed %d games, want 1", n)
+	}
+	all, _ := st.All(ctx)
+	got := map[string]string{}
+	for _, e := range all {
+		got[e.RepoURL] = e.Game
+	}
+	for repo, want := range map[string]string{
+		"https://github.com/a/six":  "Grand Theft Auto VI",
+		"https://github.com/a/six2": "Grand Theft Auto VI",
+		"https://github.com/a/vi":   "Grand Theft Auto VI",
+		// Matched only through part of its title, so it keeps its own.
+		"https://github.com/a/sv": "Pokémon Scarlet & Violet",
+	} {
+		if got[repo] != want {
+			t.Errorf("%s: game = %q, want %q", repo, got[repo], want)
+		}
+	}
+	links, _ := st.IGDBLinks(ctx)
+	if link := links[store.IGDBGameKey("Grand Theft Auto VI", "Xbox Series X/S")]; link.ID != 7 {
+		t.Errorf("renamed game's link = %+v", link)
+	}
+}
+
+func TestLinkerBackfillsTitles(t *testing.T) {
+	var searches atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := string(body)
+		switch {
+		case r.URL.Path == "/token":
+			w.Write([]byte(`{"access_token":"t","expires_in":3600}`))
+		case r.URL.Path == "/v4/platforms":
+			json.NewEncoder(w).Encode(testPlatforms)
+		case strings.Contains(q, `search "Okami"`):
+			searches.Add(1)
+			w.Write([]byte(`[{"id":9,"name":"Ōkami","slug":"okami","platforms":[8],"alternative_names":[{"name":"Okami"}]}]`))
+		default:
+			w.Write([]byte(`[]`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := New("id", "secret")
+	c.apiURL, c.tokenURL = srv.URL+"/v4/", srv.URL+"/token"
+	st, err := store.Open(filepath.Join(t.TempDir(), "backfill.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx := context.Background()
+	if err := st.Add(ctx, store.Entry{RepoURL: "https://github.com/a/okami", Game: "Okami", OriginalSystem: "PlayStation 2", Kind: "decomp", OSes: []string{"linux"}}, "@mod:x"); err != nil {
+		t.Fatal(err)
+	}
+	// Linked before titles were stored.
+	k := store.IGDBGameKey("Okami", "PlayStation 2")
+	if _, err := st.DB.Exec(ctx, `INSERT INTO igdb_links (key, url, igdb_id, checked_at) VALUES ($1, 'https://www.igdb.com/games/okami', 9, 0)`, k); err != nil {
+		t.Fatal(err)
+	}
+	l := NewLinker(c, st, zerolog.Nop())
+	for range 2 {
+		l.sync(ctx)
+	}
+	if n := searches.Load(); n != 1 {
+		t.Errorf("searched IGDB %d times, want 1", n)
+	}
+	all, _ := st.All(ctx)
+	if len(all) != 1 || all[0].Game != "Ōkami" {
+		t.Errorf("entries = %+v, want one titled Ōkami", all)
+	}
 }

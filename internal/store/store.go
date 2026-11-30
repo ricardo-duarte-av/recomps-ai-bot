@@ -86,7 +86,9 @@ CREATE TABLE IF NOT EXISTS detected_cache (
 
 -- IGDB pages of games and original systems, keyed by IGDBGameKey/IGDBSystemKey.
 -- An empty url records that IGDB had no match at checked_at. igdb_id is the
--- IGDB game ID of game links (0 for systems, or until it's known).
+-- IGDB game ID of game links (0 for systems, or until it's known). name is
+-- IGDB's title of a game that matched its title exactly ('' otherwise; NULL
+-- for links cached before titles were stored).
 CREATE TABLE IF NOT EXISTS igdb_links (
 	key        TEXT PRIMARY KEY,
 	url        TEXT NOT NULL,
@@ -164,6 +166,9 @@ func Open(path string) (*Store, error) {
 	}
 	if err := s.addColumn(ctx, "igdb_links", "igdb_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return nil, fmt.Errorf("adding igdb_links.igdb_id: %w", err)
+	}
+	if err := s.addColumn(ctx, "igdb_links", "name", "TEXT"); err != nil {
+		return nil, fmt.Errorf("adding igdb_links.name: %w", err)
 	}
 	if err := s.normalizeSystems(ctx); err != nil {
 		return nil, fmt.Errorf("normalizing original systems: %w", err)
@@ -640,31 +645,69 @@ func IGDBSystemKey(system string) string { return "system\x1f" + system }
 type IGDBLink struct {
 	URL string // "" when IGDB had no match
 	// ID is the IGDB game ID of a game page; 0 for systems or when not known yet.
-	ID      int64
-	Checked time.Time
+	ID int64
+	// Name is IGDB's title of a game that matched the stored title exactly, the
+	// title entries for it should have; "" otherwise. NameKnown is false for
+	// links cached before titles were stored.
+	Name      string
+	NameKnown bool
+	Checked   time.Time
 }
 
 // IGDBLink returns the cached IGDB link for key. ok is false if it was never looked up.
 func (s *Store) IGDBLink(ctx context.Context, key string) (link IGDBLink, ok bool, err error) {
 	var at int64
-	err = s.DB.QueryRow(ctx, `SELECT url, igdb_id, checked_at FROM igdb_links WHERE key = $1`, key).Scan(&link.URL, &link.ID, &at)
+	var name sql.NullString
+	err = s.DB.QueryRow(ctx, `SELECT url, igdb_id, name, checked_at FROM igdb_links WHERE key = $1`, key).Scan(&link.URL, &link.ID, &name, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return IGDBLink{}, false, nil
 	} else if err != nil {
 		return IGDBLink{}, false, err
 	}
+	link.Name, link.NameKnown = name.String, name.Valid
 	link.Checked = time.Unix(at, 0)
 	return link, true, nil
 }
 
-// SetIGDBLink caches the IGDB link for key ("" for no match) and its IGDB game ID
-// (0 when not a game or unknown), checked now.
-func (s *Store) SetIGDBLink(ctx context.Context, key, link string, igdbID int64) error {
+// SetIGDBLink caches the IGDB link for key ("" for no match), its IGDB game ID
+// (0 when not a game or unknown) and IGDB's title of the game when it matched
+// exactly ("" otherwise), checked now.
+func (s *Store) SetIGDBLink(ctx context.Context, key, link string, igdbID int64, name string) error {
 	_, err := s.DB.Exec(ctx, `
-		INSERT INTO igdb_links (key, url, igdb_id, checked_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (key) DO UPDATE SET url = excluded.url, igdb_id = excluded.igdb_id, checked_at = excluded.checked_at`,
-		key, link, igdbID, time.Now().Unix())
+		INSERT INTO igdb_links (key, url, igdb_id, name, checked_at) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (key) DO UPDATE SET url = excluded.url, igdb_id = excluded.igdb_id,
+			name = excluded.name, checked_at = excluded.checked_at`,
+		key, link, igdbID, name, time.Now().Unix())
 	return err
+}
+
+// SetIGDBName records IGDB's title of the game cached at key ("" when it
+// didn't match exactly), keeping the link.
+func (s *Store) SetIGDBName(ctx context.Context, key, name string) error {
+	_, err := s.DB.Exec(ctx, `UPDATE igdb_links SET name = $1 WHERE key = $2`, name, key)
+	return err
+}
+
+// RenameGame retitles every entry of game from on system to the title to,
+// carrying its cached IGDB link over to the new title. It returns how many
+// repositories were renamed.
+func (s *Store) RenameGame(ctx context.Context, from, to, system string) (int, error) {
+	var n int
+	err := s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
+		err := s.DB.QueryRow(ctx, `SELECT COUNT(DISTINCT repo_url) FROM recomps WHERE game = $1 AND original_system = $2`, from, system).Scan(&n)
+		if err != nil || n == 0 {
+			return err
+		}
+		if _, err := s.DB.Exec(ctx, `UPDATE recomps SET game = $1 WHERE game = $2 AND original_system = $3`, to, from, system); err != nil {
+			return err
+		}
+		_, err = s.DB.Exec(ctx, `
+			INSERT OR IGNORE INTO igdb_links (key, url, igdb_id, name, checked_at)
+			SELECT $1, url, igdb_id, $2, checked_at FROM igdb_links WHERE key = $3`,
+			IGDBGameKey(to, system), to, IGDBGameKey(from, system))
+		return err
+	})
+	return n, err
 }
 
 // SetIGDBID records the IGDB game ID of every cached link to the game page link.

@@ -61,6 +61,10 @@ type Game struct {
 	AlternativeNames []struct {
 		Name string `json:"name"`
 	} `json:"alternative_names"`
+	// Exact is set when the title searched for is this game's name or one of
+	// its alternative names, rather than a partial match or a retry with part
+	// of the title. Only then is Name a safe replacement for that title.
+	Exact bool `json:"-"`
 }
 
 // Link is the game's IGDB page.
@@ -260,15 +264,22 @@ func (c *Client) FindGame(ctx context.Context, game, system string) (*Game, erro
 	if g != nil || err != nil {
 		return g, err
 	}
+	// A retry matches part of the title, so it never counts as exact.
+	partial := func(g *Game, err error) (*Game, error) {
+		if g != nil {
+			g.Exact = false
+		}
+		return g, err
+	}
 	if before, _, ok := strings.Cut(game, "("); ok && strings.TrimSpace(before) != "" {
 		game = strings.TrimSpace(before)
 		if g, err := c.findGame(ctx, game, system); g != nil || err != nil {
-			return g, err
+			return partial(g, err)
 		}
 	}
 	for _, sep := range []string{";", " / ", " & ", " and "} {
 		if first, _, ok := strings.Cut(game, sep); ok && strings.TrimSpace(first) != "" {
-			return c.findGame(ctx, strings.TrimSpace(first), system)
+			return partial(c.findGame(ctx, strings.TrimSpace(first), system))
 		}
 	}
 	return nil, nil
@@ -343,12 +354,14 @@ func escape(s string) string {
 }
 
 // bestGame picks the search result whose title matches name best: an exact
-// title (or alternative title) first, then, unless exactOnly, one whose title
-// contains name or is contained in it. Among equal matches (IGDB has many
-// games sharing a title, and re-releases of the same one) it prefers originals
-// over versions, then the most rated game, then the oldest IGDB entry.
+// title first, then an exact alternative title, then, unless exactOnly, one
+// whose title contains name or is contained in it. Titles compare as by
+// titleKey, so "Grand Theft Auto 6" is "Grand Theft Auto VI". Among equal
+// matches (IGDB has many games sharing a title, and re-releases of the same
+// one) it prefers originals over versions, then the most rated game, then the
+// oldest IGDB entry. The pick's Exact field tells an exact match from a partial one.
 func bestGame(games []Game, name string, exactOnly bool) *Game {
-	want := key(name)
+	want := titleKey(name)
 	if want == "" {
 		return nil
 	}
@@ -361,10 +374,12 @@ func bestGame(games []Game, name string, exactOnly bool) *Game {
 		for _, a := range g.AlternativeNames {
 			titles = append(titles, a.Name)
 		}
-		for _, t := range titles {
-			k := key(t)
+		for i, t := range titles {
+			k := titleKey(t)
 			switch {
 			case k == "":
+			case k == want && i == 0:
+				score = 3
 			case k == want:
 				score = max(score, 2)
 			case !exactOnly && (strings.Contains(k, want) || strings.Contains(want, k)):
@@ -374,6 +389,9 @@ func bestGame(games []Game, name string, exactOnly bool) *Game {
 		if score > bestScore || (score > 0 && score == bestScore && preferred(g, best)) {
 			best, bestScore = g, score
 		}
+	}
+	if best != nil {
+		best.Exact = bestScore >= 2
 	}
 	return best
 }

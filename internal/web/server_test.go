@@ -28,7 +28,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 		t.Fatal(err)
 	}
 	if err := st.SetIGDBLink(context.Background(), store.IGDBGameKey("Pokémon Emerald", "Game Boy Advance"),
-		"https://www.igdb.com/games/pokemon-emerald-version", 1234); err != nil {
+		"https://www.igdb.com/games/pokemon-emerald-version", 1234, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetIGDBCover(context.Background(), 1234, []byte("\xff\xd8\xff\xe0fake jpeg"), "image/jpeg"); err != nil {
