@@ -188,34 +188,38 @@ func (b *Bot) handleAdd(ctx context.Context, evt *event.Event, text string, inte
 		b.reply(ctx, evt, fmt.Sprintf("%s is already in the list: %s.", existing.RepoURL, describe(*existing)))
 		return
 	}
-
+	// A repo already in the list starts from what's stored; a new one from its README.
 	entry := store.Entry{RepoURL: repo.URL()}
-	readme, err := b.forge.FetchReadme(ctx, repo)
-	if err != nil {
+	var readme string
+	if existing != nil {
+		entry.Games, entry.Kind, entry.OSes = existing.Games, existing.Kind, existing.OSes
+	} else if readme, err = b.forge.FetchReadme(ctx, repo); err != nil {
 		log.Warn().Err(err).Str("repo", repo.URL()).Msg("Failed to fetch README")
+	} else if info, err := b.llm.ExtractFromReadme(ctx, repo.URL(), readme); err != nil {
+		log.Err(err).Msg("Failed to extract info from README")
 	} else {
-		info, err := b.llm.ExtractFromReadme(ctx, repo.URL(), readme)
-		if err != nil {
-			log.Err(err).Msg("Failed to extract info from README")
-		} else {
-			entry.Game, entry.OriginalSystem, entry.Kind, entry.OSes = info.Game, info.OriginalSystem, info.Kind, info.OSes
-		}
+		entry.Games, entry.Kind, entry.OSes = info.Games, info.Kind, info.OSes
 	}
 	// Whatever the moderator stated explicitly wins over the README.
-	if intent.Game != "" {
-		entry.Game = intent.Game
-	}
-	if intent.OriginalSystem != "" {
-		entry.OriginalSystem = intent.OriginalSystem
-	}
+	entry.Games = resolveGames(entry.Games, intent.Games)
 	if intent.Kind != "" {
 		entry.Kind = intent.Kind
 	}
 	if len(intent.OSes) > 0 {
-		entry.OSes = intent.OSes
+		if existing != nil {
+			// Store.Add keeps the platforms already listed; say so in the prompt.
+			entry.OSes = slices.Clone(existing.OSes)
+			for _, os := range intent.OSes {
+				if !slices.Contains(entry.OSes, os) {
+					entry.OSes = append(entry.OSes, os)
+				}
+			}
+		} else {
+			entry.OSes = intent.OSes
+		}
 	}
 	if entry.Kind == store.KindToolkit {
-		entry.Game = "" // toolkits aren't tied to one game
+		entry.Games = llm.ToolkitGames(entry.Games) // toolkits aren't tied to games
 	}
 
 	if missing := missingInfo(entry); len(missing) > 0 {
@@ -224,26 +228,25 @@ func (b *Bot) handleAdd(ctx context.Context, evt *event.Event, text string, inte
 		return
 	}
 
-	if existing != nil &&
-		existing.Game == entry.Game && existing.OriginalSystem == entry.OriginalSystem && existing.Kind == entry.Kind &&
+	if existing != nil && store.SameGames(existing.Games, entry.Games) && existing.Kind == entry.Kind &&
 		containsAll(existing.OSes, entry.OSes) {
 		b.reply(ctx, evt, fmt.Sprintf("%s is already in the list for %s.", entry.RepoURL, oses.JoinDisplay(existing.OSes)))
 		return
 	}
 
-	gameURL, systemURL := b.igdbLinks(ctx, entry)
 	msg := fmt.Sprintf("Adding %s , a %s.\n\nA moderator can react with **%s** to confirm or **%s** to cancel.",
-		entry.RepoURL, describeLinked(entry, gameURL, systemURL), reactOK, reactCancel)
+		entry.RepoURL, describeLinked(entry, b.igdbLinks(ctx, entry)), reactOK, reactCancel)
 	b.prompt(ctx, evt, "add", entry, msg, nil)
 }
 
 // missingInfo lists what an entry still needs before it can be added.
 func missingInfo(e store.Entry) []string {
 	var missing []string
-	if e.Game == "" && e.Kind != store.KindToolkit {
+	if e.Kind != store.KindToolkit &&
+		(len(e.Games) == 0 || slices.ContainsFunc(e.Games, func(g store.GameRef) bool { return g.Game == "" })) {
 		missing = append(missing, "the game")
 	}
-	if e.OriginalSystem == "" {
+	if len(e.Games) == 0 || slices.ContainsFunc(e.Games, func(g store.GameRef) bool { return g.OriginalSystem == "" }) {
 		missing = append(missing, "the original system")
 	}
 	if e.Kind == "" {
@@ -263,7 +266,7 @@ func missingInfoText(repoURL string, missing []string, readErr error) string {
 		why = fmt.Sprintf(" (couldn't read the README: %v)", readErr)
 	}
 	return fmt.Sprintf(
-		"I couldn't work out %s for %s%s. Please tell me, e.g. `add this repo to the list %s , a Super Mario 64 recomp for Nintendo 64, for windows, linux and macos`.",
+		"I couldn't work out %s for %s%s. Please tell me, e.g. `add this repo to the list %s , a Super Mario 64 recomp for Nintendo 64, for windows, linux and macos` (name every game if it ports several, e.g. `a Doom, Heretic and Hexen recomp from MS-DOS`).",
 		joinAnd(missing), repoURL, why, repoURL)
 }
 
@@ -288,6 +291,26 @@ func (b *Bot) handleRemove(ctx context.Context, evt *event.Event, text string, i
 		return
 	}
 	entry := *existing
+	// Optionally only remove some of a multi-game repo's games ("remove Hexen from repo X").
+	if titles := intent.GameTitles(); len(titles) > 0 && len(existing.Games) > 1 {
+		var games []store.GameRef
+		for _, g := range existing.Games {
+			if slices.ContainsFunc(titles, func(t string) bool { return strings.EqualFold(t, g.Game) }) {
+				games = append(games, g)
+			}
+		}
+		if len(games) == 0 {
+			b.reply(ctx, evt, fmt.Sprintf("%s only lists %s.", repo.URL(), gamesFrom(existing.Games, " from ", igdbURLs(nil).bold, plainText)))
+			return
+		}
+		if len(games) < len(existing.Games) {
+			entry.Games, entry.GamesOnly = games, true
+			msg := fmt.Sprintf("Removing %s from %s (keeping the rest).\n\nA moderator can react with **%s** to confirm or **%s** to cancel.",
+				gamesFrom(games, " from ", igdbURLs(nil).bold, plainText), entry.RepoURL, reactOK, reactCancel)
+			b.prompt(ctx, evt, "remove", entry, msg, nil)
+			return
+		}
+	}
 	// Optionally only remove some OSes ("remove macos for repo X").
 	if len(intent.OSes) > 0 {
 		var subset []string
@@ -348,8 +371,7 @@ func (b *Bot) prompt(ctx context.Context, evt *event.Event, action string, entry
 // addsSomethingNew reports whether an add request states details that differ from
 // what's already stored for the repo (so it's an update rather than a duplicate).
 func addsSomethingNew(existing *store.Entry, intent *llm.Intent) bool {
-	return (intent.Game != "" && intent.Game != existing.Game) ||
-		(intent.OriginalSystem != "" && intent.OriginalSystem != existing.OriginalSystem) ||
+	return !store.SameGames(resolveGames(existing.Games, intent.Games), existing.Games) ||
 		(intent.Kind != "" && intent.Kind != existing.Kind) ||
 		!containsAll(existing.OSes, intent.OSes)
 }
@@ -407,17 +429,24 @@ func (b *Bot) handleQuery(ctx context.Context, evt *event.Event, intent *llm.Int
 	}
 
 	titles := intent.Titles
-	if len(titles) == 0 && intent.Game != "" {
+	if named := intent.GameTitles(); len(titles) == 0 && len(named) > 0 {
 		// The model found no match; a plain substring search catches anything it missed.
-		if found, err := b.store.SearchGames(ctx, intent.Game); err == nil {
-			titles = titlesOfEntries(found)
+		for _, name := range named {
+			if found, err := b.store.SearchGames(ctx, name); err == nil {
+				for _, t := range matchingTitles(found, []string{name}) {
+					if !slices.Contains(titles, t) {
+						titles = append(titles, t)
+					}
+				}
+			}
 		}
 		if len(titles) == 0 {
 			b.reply(ctx, evt, noMatch(intent))
 			return
 		}
 	}
-	if len(intent.Systems) == 0 && intent.OriginalSystem != "" && len(titles) == 0 {
+	intent.Titles = titles // so results show the games asked about
+	if len(intent.Systems) == 0 && intent.System() != "" && len(titles) == 0 {
 		// A system the list doesn't have at all.
 		b.reply(ctx, evt, noMatch(intent))
 		return
@@ -439,16 +468,17 @@ func (b *Bot) handleQuery(ctx context.Context, evt *event.Event, intent *llm.Int
 // formatResult renders a search result: links for a small result, or for up to
 // maxListAll entries when the user asked for all of them; otherwise just the titles.
 func formatResult(entries []store.Entry, intent *llm.Intent, namedGames bool) string {
+	f := gameFilter{intent.Titles, intent.Systems}
 	switch {
 	case len(entries) == 0:
 		return noMatch(intent)
 	case intent.ListAll && len(entries) > maxListAll:
-		return formatEntries(entries[:maxListAll]) + fmt.Sprintf(
+		return formatEntries(entries[:maxListAll], f) + fmt.Sprintf(
 			"\n…and %d more of %d. Narrow it down by system, kind or platform to see the rest.", len(entries)-maxListAll, len(entries))
 	case !intent.ListAll && len(entries) > maxListed:
-		return formatTitles(entries, namedGames)
+		return formatTitles(entries, f, namedGames)
 	default:
-		return formatEntries(entries)
+		return formatEntries(entries, f)
 	}
 }
 
@@ -460,8 +490,8 @@ func formatResult(entries []store.Entry, intent *llm.Intent, namedGames bool) st
 func search(all []store.Entry, titles []string, intent *llm.Intent, fallback bool) (entries []store.Entry, toolkits int, otherKinds bool) {
 	filter := func(kind string) []store.Entry {
 		out := slices.DeleteFunc(slices.Clone(all), func(e store.Entry) bool {
-			return (len(titles) > 0 && !slices.Contains(titles, e.Game)) ||
-				(len(intent.Systems) > 0 && !slices.Contains(intent.Systems, e.OriginalSystem)) ||
+			return (len(titles) > 0 && !hasAnyTitle(e, titles)) ||
+				(len(intent.Systems) > 0 && !hasAnySystem(e, intent.Systems)) ||
 				(kind != "" && e.Kind != kind)
 		})
 		if len(intent.OSes) > 0 {
@@ -517,14 +547,14 @@ func noMatch(intent *llm.Intent) string {
 		from = " for "
 	}
 	switch {
-	case intent.Game != "":
-		msg += " for " + intent.Game
+	case len(intent.GameTitles()) > 0:
+		msg += " for " + joinAnd(intent.GameTitles())
 	case len(intent.Titles) > 0:
 		msg += " for " + joinAnd(intent.Titles)
 	}
 	switch {
-	case intent.OriginalSystem != "":
-		msg += from + intent.OriginalSystem
+	case intent.System() != "":
+		msg += from + intent.System()
 	case len(intent.Systems) > 0:
 		msg += from + joinAnd(intent.Systems)
 	}
@@ -537,11 +567,13 @@ func noMatch(intent *llm.Intent) string {
 // formatTitles summarizes a large result as game titles (or toolkit systems) only.
 // namedGames says the user already asked about specific games, so the hint
 // suggests other ways to narrow the result instead of naming a game.
-func formatTitles(entries []store.Entry, namedGames bool) string {
+func formatTitles(entries []store.Entry, f gameFilter, namedGames bool) string {
 	var groups []string
 	for _, e := range entries {
-		if h := heading(e); !slices.Contains(groups, h) {
-			groups = append(groups, h)
+		for _, h := range headings(e, f) {
+			if !slices.Contains(groups, h) {
+				groups = append(groups, h)
+			}
 		}
 	}
 	var sb strings.Builder
@@ -564,11 +596,14 @@ func formatTitles(entries []store.Entry, namedGames bool) string {
 	return sb.String()
 }
 
-func titlesOfEntries(entries []store.Entry) []string {
+// titlesOfEntries returns the distinct titles of entries' games that f is about.
+func titlesOfEntries(entries []store.Entry, f gameFilter) []string {
 	var out []string
 	for _, e := range entries {
-		if !slices.Contains(out, e.Game) {
-			out = append(out, e.Game)
+		for _, g := range f.games(e) {
+			if !slices.Contains(out, g.Game) {
+				out = append(out, g.Game)
+			}
 		}
 	}
 	return out
@@ -577,16 +612,18 @@ func titlesOfEntries(entries []store.Entry) []string {
 // formatEntries lists entries under one heading per game and system, in the
 // order each heading first appears. Entries arrive sorted by game and URL, so
 // one game's systems interleave and must be regrouped here; otherwise a
-// heading would repeat and read as if it described the line before it.
-func formatEntries(entries []store.Entry) string {
+// heading would repeat and read as if it described the line before it. A
+// repository that ports several games is listed under each game f is about.
+func formatEntries(entries []store.Entry, f gameFilter) string {
 	var order []string
 	groups := map[string][]store.Entry{}
 	for _, e := range entries {
-		h := heading(e)
-		if _, ok := groups[h]; !ok {
-			order = append(order, h)
+		for _, h := range headings(e, f) {
+			if _, ok := groups[h]; !ok {
+				order = append(order, h)
+			}
+			groups[h] = append(groups[h], e)
 		}
-		groups[h] = append(groups[h], e)
 	}
 	var sb strings.Builder
 	for i, h := range order {
@@ -601,34 +638,44 @@ func formatEntries(entries []store.Entry) string {
 	return sb.String()
 }
 
-// heading groups search results: "**Game** (System)", or "**System** toolkits".
-func heading(e store.Entry) string {
+// headings group search results: "**Game** (System)" for each game f is
+// about, or "**System** toolkits".
+func headings(e store.Entry, f gameFilter) []string {
 	if e.Kind == store.KindToolkit {
-		return fmt.Sprintf("**%s** toolkits", e.OriginalSystem)
+		return []string{fmt.Sprintf("**%s** toolkits", e.Primary().OriginalSystem)}
 	}
-	return fmt.Sprintf("**%s** (%s)", e.Game, e.OriginalSystem)
+	var out []string
+	for _, g := range f.games(e) {
+		out = append(out, fmt.Sprintf("**%s** (%s)", g.Game, g.OriginalSystem))
+	}
+	return out
 }
 
 // describe says what an entry is, e.g. "recomp of **Game** from System, for
 // Windows and Linux" or "toolkit for **System** games, running on Linux".
-func describe(e store.Entry) string { return describeLinked(e, "", "") }
+func describe(e store.Entry) string { return describeLinked(e, nil) }
 
-// describeLinked is describe with the game and system linked to gameURL and
-// systemURL (their IGDB pages) when those aren't empty.
-func describeLinked(e store.Entry, gameURL, systemURL string) string {
+// describeLinked is describe with the games and systems linked to their IGDB
+// pages when links has them.
+func describeLinked(e store.Entry, links igdbURLs) string {
 	platforms := oses.JoinDisplay(sortOSes(e.OSes))
 	if e.Kind == store.KindToolkit {
-		return fmt.Sprintf("toolkit for **%s** games, running on %s", mdLink(e.OriginalSystem, systemURL), platforms)
+		return fmt.Sprintf("toolkit for **%s** games, running on %s", links.linkedSystem(e.Primary().OriginalSystem), platforms)
 	}
-	return fmt.Sprintf("%s of **%s** from %s, for %s", e.Kind, mdLink(e.Game, gameURL), mdLink(e.OriginalSystem, systemURL), platforms)
+	return fmt.Sprintf("%s of %s, for %s", e.Kind, gamesFrom(e.Games, " from ", links.bold, links.linkedSystem), platforms)
 }
 
-// subject names what an entry is for: "game **Game** on System" or "the **System** toolkit".
+// subject names what an entry is for: "game **Game** on System", "games
+// **A** and **B** on System" or "the **System** toolkit".
 func subject(e store.Entry) string {
 	if e.Kind == store.KindToolkit {
-		return fmt.Sprintf("the **%s** toolkit", e.OriginalSystem)
+		return fmt.Sprintf("the **%s** toolkit", e.Primary().OriginalSystem)
 	}
-	return fmt.Sprintf("game **%s** on %s", e.Game, e.OriginalSystem)
+	what := "game "
+	if len(e.Games) > 1 {
+		what = "games "
+	}
+	return what + gamesFrom(e.Games, " on ", igdbURLs(nil).bold, plainText)
 }
 
 func filterOSes(entries []store.Entry, want []string) []store.Entry {

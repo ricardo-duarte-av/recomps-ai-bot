@@ -151,20 +151,21 @@ func releaseReport(found []repoReleases, links map[string]store.IGDBLink, loc *t
 	groups := map[string]*group{}
 	total := 0
 	for _, f := range found {
-		e := f.Entry
-		key, title := "g\x00"+e.Game+"\x00"+e.OriginalSystem, ""
+		// A repository that ports several games goes under its first one.
+		e, first := f.Entry, f.Entry.Primary()
+		key, title := "g\x00"+first.Game+"\x00"+first.OriginalSystem, ""
 		if e.Kind == store.KindToolkit {
-			key = "t\x00" + e.OriginalSystem
-			title = "Toolkits for " + mdLink(e.OriginalSystem, links[store.IGDBSystemKey(e.OriginalSystem)].URL)
+			key = "t\x00" + first.OriginalSystem
+			title = "Toolkits for " + mdLink(first.OriginalSystem, links[store.IGDBSystemKey(first.OriginalSystem)].URL)
 		} else {
-			title = "**" + mdLink(e.Game, links[store.IGDBGameKey(e.Game, e.OriginalSystem)].URL) + "** (" + escapeLinkText(e.OriginalSystem) + ")"
+			title = "**" + mdLink(first.Game, links[store.IGDBGameKey(first.Game, first.OriginalSystem)].URL) + "** (" + escapeLinkText(first.OriginalSystem) + ")"
 		}
 		g := groups[key]
 		if g == nil {
 			// Toolkits after the games.
-			g = &group{title: title, sortKey: strings.ToLower(e.Game) + "\x00" + strings.ToLower(e.OriginalSystem)}
+			g = &group{title: title, sortKey: strings.ToLower(first.Game) + "\x00" + strings.ToLower(first.OriginalSystem)}
 			if e.Kind == store.KindToolkit {
-				g.sortKey = "\xff" + strings.ToLower(e.OriginalSystem)
+				g.sortKey = "\xff" + strings.ToLower(first.OriginalSystem)
 			}
 			groups[key] = g
 		}
@@ -187,7 +188,11 @@ func releaseReport(found []repoReleases, links map[string]store.IGDBLink, loc *t
 		var sec strings.Builder
 		sec.WriteString("\n" + g.title + "\n")
 		for _, f := range g.repos {
-			fmt.Fprintf(&sec, "- %s (%s)\n", f.Entry.RepoURL, f.Entry.Kind)
+			also := ""
+			if titles := f.Entry.Titles(); len(titles) > 1 {
+				also = ", also " + escapeLinkText(joinAnd(titles[1:]))
+			}
+			fmt.Fprintf(&sec, "- %s (%s%s)\n", f.Entry.RepoURL, f.Entry.Kind, also)
 			for _, r := range f.Releases {
 				sec.WriteString("  - " + releaseLine(r, loc) + "\n")
 			}

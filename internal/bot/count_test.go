@@ -9,9 +9,9 @@ import (
 )
 
 var countEntries = []store.Entry{
-	{Game: "Super Mario 64", OriginalSystem: "Nintendo 64", Kind: "decomp", OSes: []string{"windows", "linux"}, RepoURL: "a"},
-	{Game: "Super Mario 64", OriginalSystem: "Nintendo 64", Kind: "recomp", OSes: []string{"linux"}, RepoURL: "b"},
-	{Game: "Bloodborne", OriginalSystem: "PlayStation 4", Kind: "recomp", OSes: []string{"windows"}, RepoURL: "c"},
+	{Games: []store.GameRef{{Game: "Super Mario 64", OriginalSystem: "Nintendo 64"}}, Kind: "decomp", OSes: []string{"windows", "linux"}, RepoURL: "a"},
+	{Games: []store.GameRef{{Game: "Super Mario 64", OriginalSystem: "Nintendo 64"}}, Kind: "recomp", OSes: []string{"linux"}, RepoURL: "b"},
+	{Games: []store.GameRef{{Game: "Bloodborne", OriginalSystem: "PlayStation 4"}}, Kind: "recomp", OSes: []string{"windows"}, RepoURL: "c"},
 }
 
 func TestFormatCount(t *testing.T) {
@@ -21,7 +21,7 @@ func TestFormatCount(t *testing.T) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
 
-	got = formatCount(countEntries[2:], 0, &llm.Intent{Count: true, Kind: "recomp", OriginalSystem: "PS4", OSes: []string{"windows"}})
+	got = formatCount(countEntries[2:], 0, &llm.Intent{Count: true, Kind: "recomp", Games: []store.GameRef{{OriginalSystem: "PS4"}}, OSes: []string{"windows"}})
 	if want := "I have **1** recomp from PS4 running on Windows."; got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}

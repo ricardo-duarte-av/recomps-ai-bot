@@ -245,16 +245,18 @@ func (l *Linker) sync(ctx context.Context) {
 	done := 0
 	defer func() { l.logSummary(len(entries), done, time.Since(start)) }()
 	for _, e := range entries {
-		game := e.Game
-		if e.Kind == store.KindToolkit {
-			game = ""
-		}
-		err := l.syncEntry(ctx, game, e.OriginalSystem)
-		if err != nil {
-			if ctx.Err() == nil {
-				l.log.Warn().Err(err).Str("game", game).Str("system", e.OriginalSystem).Msg("IGDB lookup failed; retrying later")
+		for _, g := range e.Games {
+			game := g.Game
+			if e.Kind == store.KindToolkit {
+				game = ""
 			}
-			return
+			err := l.syncEntry(ctx, game, g.OriginalSystem)
+			if err != nil {
+				if ctx.Err() == nil {
+					l.log.Warn().Err(err).Str("game", game).Str("system", g.OriginalSystem).Msg("IGDB lookup failed; retrying later")
+				}
+				return
+			}
 		}
 		done++
 	}

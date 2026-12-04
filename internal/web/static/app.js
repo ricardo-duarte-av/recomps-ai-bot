@@ -90,10 +90,12 @@
 
     const active = words.length > 0 || filters.length > 0;
     const total = new Set(rows.map((r) => r._group)).size;
+    // A repository with several games has a row per game; count it once.
+    const repos = (list) => new Set(list.map((r) => r.url)).size;
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     countEl.textContent = active
-      ? `Showing ${plural(groups.size, "game", "games")} (${plural(out.length, "entry", "entries")}) of ${total}`
-      : `${plural(total, "game", "games")}, ${plural(rows.length, "entry", "entries")}`;
+      ? `Showing ${plural(groups.size, "game", "games")} (${plural(repos(out), "entry", "entries")}) of ${total}`
+      : `${plural(total, "game", "games")}, ${plural(repos(rows), "entry", "entries")}`;
     emptyEl.hidden = out.length > 0;
     if (!rows.length) emptyEl.textContent = "The list is empty so far.";
     else emptyEl.textContent = "Nothing matches these filters.";
@@ -195,6 +197,14 @@
       highlight(a, r.url.replace(/^https?:\/\//i, ""), words);
       url.append(a);
     } else url.append(r.url);
+    // A repository that ports several games is listed under each; name the others.
+    const others = (r.games || []).filter((t) => t !== r.game);
+    if (others.length) {
+      const also = document.createElement("div");
+      also.className = "also";
+      highlight(also, "Also: " + others.join(", "), words);
+      url.append(also);
+    }
 
     const extra = td("extra");
     renderExtra(extra, r.extra, words);

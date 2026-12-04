@@ -22,8 +22,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	err = st.Add(context.Background(), store.Entry{RepoURL: "https://github.com/pret/pokeemerald", Game: "Pokémon Emerald",
-		OriginalSystem: "Game Boy Advance", Kind: "decomp", OSes: []string{"macos", "windows", "linux"}}, "@mod:x")
+	err = st.Add(context.Background(), store.Entry{RepoURL: "https://github.com/pret/pokeemerald", Games: []store.GameRef{{Game: "Pokémon Emerald", OriginalSystem: "Game Boy Advance"}}, Kind: "decomp", OSes: []string{"macos", "windows", "linux"}}, "@mod:x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,5 +145,40 @@ func TestAccessLog(t *testing.T) {
 	if len(lines) != 2 || !strings.Contains(lines[0], `"path":"/"`) || !strings.Contains(lines[0], `"status":200`) ||
 		!strings.Contains(lines[1], `"path":"/covers/1"`) || !strings.Contains(lines[1], `"status":404`) {
 		t.Errorf("access log:\n%s", buf.String())
+	}
+}
+
+// TestAPIMultiGame checks that a repository porting several games has a row
+// per game, each naming all of them.
+func TestAPIMultiGame(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "web.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	err = st.Add(context.Background(), store.Entry{RepoURL: "https://github.com/russian-doom/russian-doom", Kind: "recomp",
+		OSes: []string{"windows"}, Games: []store.GameRef{{Game: "Doom", OriginalSystem: "MS-DOS"}, {Game: "Heretic", OriginalSystem: "MS-DOS"}, {Game: "Hexen", OriginalSystem: "MS-DOS"}}}, "@mod:x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(st, zerolog.Nop(), "T")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	_, body := get(t, srv.URL+"/api/recomps", false)
+	var rows []Row
+	if err := json.Unmarshal([]byte(body), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("rows = %+v, want one per game", rows)
+	}
+	for i, want := range []string{"Doom", "Heretic", "Hexen"} {
+		r := rows[i]
+		if r.Game != want || r.URL != "https://github.com/russian-doom/russian-doom" || len(r.Games) != 3 {
+			t.Errorf("row %d = %+v", i, r)
+		}
 	}
 }

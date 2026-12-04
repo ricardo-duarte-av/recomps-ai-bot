@@ -9,16 +9,16 @@ import (
 )
 
 var askEntries = []store.Entry{
-	{Game: "Pokémon Emerald", OriginalSystem: "Game Boy Advance", Kind: "decomp", OSes: []string{"linux"}, RepoURL: "https://github.com/pret/pokeemerald"},
-	{Game: "Super Mario 64", OriginalSystem: "Nintendo 64", Kind: "decomp", OSes: []string{"windows", "linux"}, RepoURL: "https://github.com/n64decomp/sm64"},
-	{Game: "Super Mario 64", OriginalSystem: "Nintendo 64", Kind: "recomp", OSes: []string{"windows", "linux", "macos"}, RepoURL: "https://github.com/a/sm64recomp"},
-	{OriginalSystem: "Nintendo 64", Kind: "toolkit", OSes: []string{"linux"}, RepoURL: "https://github.com/N64Recomp/N64Recomp"},
+	{Games: []store.GameRef{{Game: "Pokémon Emerald", OriginalSystem: "Game Boy Advance"}}, Kind: "decomp", OSes: []string{"linux"}, RepoURL: "https://github.com/pret/pokeemerald"},
+	{Games: []store.GameRef{{Game: "Super Mario 64", OriginalSystem: "Nintendo 64"}}, Kind: "decomp", OSes: []string{"windows", "linux"}, RepoURL: "https://github.com/n64decomp/sm64"},
+	{Games: []store.GameRef{{Game: "Super Mario 64", OriginalSystem: "Nintendo 64"}}, Kind: "recomp", OSes: []string{"windows", "linux", "macos"}, RepoURL: "https://github.com/a/sm64recomp"},
+	{Games: []store.GameRef{{OriginalSystem: "Nintendo 64"}}, Kind: "toolkit", OSes: []string{"linux"}, RepoURL: "https://github.com/N64Recomp/N64Recomp"},
 }
 
 func TestListToolsSearch(t *testing.T) {
 	tools := &listTools{entries: askEntries}
 	res := tools.Search(llm.SearchArgs{GameContains: "pokemon", Limit: 10}).(searchResult)
-	if res.TotalRepos != 1 || res.Entries[0].Game != "Pokémon Emerald" {
+	if res.TotalRepos != 1 || res.Entries[0].Games[0].Game != "Pokémon Emerald" {
 		t.Errorf("accent-insensitive search: %+v", res)
 	}
 	res = tools.Search(llm.SearchArgs{Kinds: []string{"decomp", "recomp"}, PlatformsNone: []string{"macos"}, PlatformsAll: []string{"windows", "linux"}, Limit: 10}).(searchResult)

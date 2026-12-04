@@ -135,6 +135,19 @@ func (b *Bot) handleReaction(ctx context.Context, evt *event.Event, promptID id.
 		}
 		b.igdb.Kick() // link the game on the web page
 	case "remove":
+		if e.GamesOnly {
+			n, err := b.store.RemoveGames(ctx, e.RepoURL, e.Games)
+			if err != nil {
+				log.Err(err).Msg("Failed to remove games")
+				b.reply(ctx, target, "Database error, nothing was removed.")
+				return
+			}
+			log.Info().Str("repo", e.RepoURL).Interface("games", e.Games).Int64("rows", n).Msg("Removed games from entry")
+			b.archivist.Kick()
+			closeAll("Removed", fmt.Sprintf("Removed %s from %s. Confirmed by %s.",
+				gamesFrom(e.Games, " from ", igdbURLs(nil).bold, plainText), e.RepoURL, mention(evt.Sender)), "")
+			return
+		}
 		n, err := b.store.Remove(ctx, e.RepoURL, e.OSes)
 		if err != nil {
 			log.Err(err).Msg("Failed to remove entry")

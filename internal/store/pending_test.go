@@ -15,7 +15,7 @@ func TestDetectedPendingAcrossRooms(t *testing.T) {
 	}
 	defer s.Close()
 
-	a := Entry{RepoURL: "https://github.com/x/a", Game: "A", OriginalSystem: "PS2", Kind: "recomp", OSes: []string{"linux"}, Detected: true}
+	a := Entry{RepoURL: "https://github.com/x/a", Games: []GameRef{{Game: "A", OriginalSystem: "PS2"}}, Kind: "recomp", OSes: []string{"linux"}, Detected: true}
 	b := a
 	b.RepoURL = "https://github.com/x/b"
 	manual := a
@@ -77,7 +77,7 @@ func TestDetectedPendingAcrossRooms(t *testing.T) {
 	if err := s.CacheDetected(ctx, exp[0].Entry); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := s.GetCachedDetected(ctx, b.RepoURL); err != nil || c == nil || c.Game != "A" || !c.Detected {
+	if c, err := s.GetCachedDetected(ctx, b.RepoURL); err != nil || c == nil || c.Primary().Game != "A" || !c.Detected {
 		t.Fatalf("GetCachedDetected = %+v, %v", c, err)
 	}
 }

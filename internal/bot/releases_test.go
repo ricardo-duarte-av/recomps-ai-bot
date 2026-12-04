@@ -35,13 +35,13 @@ func TestReleaseReport(t *testing.T) {
 		return forge.Release{Tag: tag, Name: name, URL: "https://github.com/x/releases/tag/" + tag, Published: at}
 	}
 	found := []repoReleases{
-		{Entry: store.Entry{RepoURL: "https://github.com/b/oot-recomp", Game: "Zelda: OoT", OriginalSystem: "Nintendo 64", Kind: "recomp"},
+		{Entry: store.Entry{RepoURL: "https://github.com/b/oot-recomp", Games: []store.GameRef{{Game: "Zelda: OoT", OriginalSystem: "Nintendo 64"}}, Kind: "recomp"},
 			Releases: []forge.Release{rel("v1.2", "v1.2"), rel("v1.1", "Release v1.1")}},
-		{Entry: store.Entry{RepoURL: "https://github.com/a/oot-decomp", Game: "Zelda: OoT", OriginalSystem: "Nintendo 64", Kind: "decomp"},
+		{Entry: store.Entry{RepoURL: "https://github.com/a/oot-decomp", Games: []store.GameRef{{Game: "Zelda: OoT", OriginalSystem: "Nintendo 64"}}, Kind: "decomp"},
 			Releases: []forge.Release{rel("2.0", "Big update")}},
-		{Entry: store.Entry{RepoURL: "https://github.com/n/n64recomp", OriginalSystem: "Nintendo 64", Kind: "toolkit"},
+		{Entry: store.Entry{RepoURL: "https://github.com/n/n64recomp", Games: []store.GameRef{{OriginalSystem: "Nintendo 64"}}, Kind: "toolkit"},
 			Releases: []forge.Release{rel("v3", "")}},
-		{Entry: store.Entry{RepoURL: "https://github.com/c/sm64", Game: "Super Mario 64", OriginalSystem: "Nintendo 64", Kind: "decomp"},
+		{Entry: store.Entry{RepoURL: "https://github.com/c/sm64", Games: []store.GameRef{{Game: "Super Mario 64", OriginalSystem: "Nintendo 64"}}, Kind: "decomp"},
 			Releases: []forge.Release{{Tag: "nightly", URL: "u", Published: at, Prerelease: true}}},
 	}
 	links := map[string]store.IGDBLink{store.IGDBGameKey("Super Mario 64", "Nintendo 64"): {URL: "https://www.igdb.com/games/super-mario-64"}}
@@ -69,7 +69,7 @@ Toolkits for Nintendo 64
 	// A long report is split between games, never inside one.
 	var many []repoReleases
 	for i := range 400 {
-		many = append(many, repoReleases{Entry: store.Entry{RepoURL: "https://github.com/o/r" + itoa(i), Game: "Game " + itoa(i), OriginalSystem: "PC", Kind: "decomp"},
+		many = append(many, repoReleases{Entry: store.Entry{RepoURL: "https://github.com/o/r" + itoa(i), Games: []store.GameRef{{Game: "Game " + itoa(i), OriginalSystem: "PC"}}, Kind: "decomp"},
 			Releases: []forge.Release{rel("v1", "")}})
 	}
 	msgs = releaseReport(many, nil, time.UTC)

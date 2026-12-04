@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,7 +24,8 @@ const (
 	KindDecomp = "decomp"
 	KindReimpl = "reimpl"
 	// KindToolkit is a recompiler, decompilation tooling or runtime for one original
-	// system rather than a port of one game (e.g. N64Recomp). Its Game is empty.
+	// system rather than a port of one game (e.g. N64Recomp). It has one GameRef
+	// with an empty Game.
 	KindToolkit = "toolkit"
 )
 
@@ -44,9 +47,13 @@ CREATE TABLE IF NOT EXISTS %[1]s (
 	os              TEXT NOT NULL,
 	added_by        TEXT NOT NULL,
 	added_at        INTEGER NOT NULL,
-	UNIQUE (repo_url, os)
+	UNIQUE (repo_url, game, original_system, os)
 );
 `
+
+// recompsUnique is the unique clause of the current recomps table; its absence
+// means the table predates repositories with several games.
+const recompsUnique = "UNIQUE (repo_url, game, original_system, os)"
 
 // kindList renders Kinds for the CHECK constraint, e.g. 'recomp', 'decomp'.
 func kindList() string {
@@ -123,17 +130,122 @@ const PendingTTL = 24 * time.Hour
 // are then dropped, and the repo is suggested again the next time it's posted.
 const DetectedPendingTTL = 6 * time.Hour
 
-// Entry describes one repository (covering one or more OSes).
+// GameRef is an original game a repository ports, with the system it came from.
+// A toolkit's only GameRef has an empty Game.
+type GameRef struct {
+	Game           string `json:"game"`
+	OriginalSystem string `json:"original_system"`
+}
+
+// Entry describes one repository (covering one or more games and OSes).
 type Entry struct {
-	RepoURL        string   `json:"repo_url"`
-	Game           string   `json:"game"`
-	OriginalSystem string   `json:"original_system"`
-	Kind           string   `json:"kind"`
-	OSes           []string `json:"oses"`
+	RepoURL string `json:"repo_url"`
+	// Games are the original games the repository ports, in the order given;
+	// most repositories have exactly one.
+	Games []GameRef `json:"games"`
+	Kind  string    `json:"kind"`
+	OSes  []string  `json:"oses"`
 	// Extra is optional free-form text (e.g. links to files the recomp needs).
 	Extra string `json:"extra,omitempty"`
 	// Detected marks an add prompt raised by link detection rather than a moderator.
 	Detected bool `json:"detected,omitempty"`
+	// GamesOnly marks a remove prompt that takes only Games off the repository,
+	// keeping its other games.
+	GamesOnly bool `json:"games_only,omitempty"`
+}
+
+// UnmarshalJSON also reads payloads saved before entries had several games,
+// whose single game was stored in "game" and "original_system".
+func (e *Entry) UnmarshalJSON(b []byte) error {
+	type plain Entry
+	var v struct {
+		plain
+		Game           string `json:"game"`
+		OriginalSystem string `json:"original_system"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*e = Entry(v.plain)
+	if len(e.Games) == 0 && (v.Game != "" || v.OriginalSystem != "") {
+		e.Games = []GameRef{{Game: v.Game, OriginalSystem: v.OriginalSystem}}
+	}
+	return nil
+}
+
+// Primary is the entry's first game (the zero GameRef if it has none).
+func (e Entry) Primary() GameRef {
+	if len(e.Games) == 0 {
+		return GameRef{}
+	}
+	return e.Games[0]
+}
+
+// Titles returns the entry's game titles, skipping empty ones (toolkits).
+func (e Entry) Titles() []string {
+	var out []string
+	for _, g := range e.Games {
+		if g.Game != "" {
+			out = append(out, g.Game)
+		}
+	}
+	return out
+}
+
+// Systems returns the entry's distinct original systems, in order.
+func (e Entry) Systems() []string {
+	var out []string
+	for _, g := range e.Games {
+		if g.OriginalSystem != "" && !slices.Contains(out, g.OriginalSystem) {
+			out = append(out, g.OriginalSystem)
+		}
+	}
+	return out
+}
+
+// HasGame reports whether the entry lists game (case-insensitively) on system.
+func (e Entry) HasGame(game, system string) bool {
+	for _, g := range e.Games {
+		if strings.EqualFold(g.Game, game) && g.OriginalSystem == system {
+			return true
+		}
+	}
+	return false
+}
+
+// SameGames reports whether a and b list the same games, in any order.
+func SameGames(a, b []GameRef) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, g := range a {
+		if !slices.ContainsFunc(b, func(h GameRef) bool {
+			return strings.EqualFold(g.Game, h.Game) && g.OriginalSystem == h.OriginalSystem
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// NormalizeGames trims titles, normalizes systems and drops duplicates and
+// entries with neither a title nor a system.
+func NormalizeGames(games []GameRef) []GameRef {
+	var out []GameRef
+	for _, g := range games {
+		g.Game = strings.TrimSpace(g.Game)
+		g.OriginalSystem = systems.Normalize(strings.TrimSpace(g.OriginalSystem))
+		if g.Game == "" && g.OriginalSystem == "" {
+			continue
+		}
+		if slices.ContainsFunc(out, func(h GameRef) bool {
+			return strings.EqualFold(g.Game, h.Game) && g.OriginalSystem == h.OriginalSystem
+		}) {
+			continue
+		}
+		out = append(out, g)
+	}
+	return out
 }
 
 // Pending is an add/remove awaiting moderator confirmation.
@@ -161,8 +273,8 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(ctx, schema); err != nil {
 		return nil, fmt.Errorf("creating schema: %w", err)
 	}
-	if err := s.migrateKindCheck(ctx); err != nil {
-		return nil, fmt.Errorf("migrating recomps kind constraint: %w", err)
+	if err := s.migrateRecomps(ctx); err != nil {
+		return nil, fmt.Errorf("migrating recomps table: %w", err)
 	}
 	if err := s.addColumn(ctx, "igdb_links", "igdb_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return nil, fmt.Errorf("adding igdb_links.igdb_id: %w", err)
@@ -220,17 +332,18 @@ func (s *Store) normalizeSystems(ctx context.Context) error {
 	})
 }
 
-// migrateKindCheck rebuilds the recomps table of databases created before one of
-// the current kinds existed, since SQLite can't alter a CHECK constraint in place.
-// Repos written off as "not a game" are forgotten too, since some of them may be
-// toolkits that can now be listed.
-func (s *Store) migrateKindCheck(ctx context.Context) error {
+// migrateRecomps rebuilds the recomps table of databases created before one of
+// the current kinds existed, or before a repository could list several games
+// (when rows were unique per repo and OS), since SQLite can't alter constraints
+// in place. Repos written off as "not a game" are forgotten too, since some of
+// them may be toolkits or multi-game ports that can now be listed.
+func (s *Store) migrateRecomps(ctx context.Context) error {
 	var def string
 	err := s.DB.QueryRow(ctx, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'recomps'`).Scan(&def)
 	if err != nil {
 		return err
 	}
-	if strings.Contains(def, "CHECK (kind IN ("+kindList()+"))") {
+	if strings.Contains(def, "CHECK (kind IN ("+kindList()+"))") && strings.Contains(def, recompsUnique) {
 		return nil
 	}
 	return s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
@@ -253,7 +366,8 @@ func (s *Store) migrateKindCheck(ctx context.Context) error {
 
 func (s *Store) Close() error { return s.DB.Close() }
 
-// Add inserts one row per OS. Existing (repo, os) rows are updated.
+// Add stores e, one row per game and OS. An entry already stored for the repo
+// takes e's games and kind and keeps its platforms, plus e's.
 func (s *Store) Add(ctx context.Context, e Entry, addedBy string) error {
 	_, err := s.add(ctx, e, addedBy, false)
 	return err
@@ -268,27 +382,41 @@ func (s *Store) AddIfAbsent(ctx context.Context, e Entry, addedBy string) (bool,
 
 func (s *Store) add(ctx context.Context, e Entry, addedBy string, ifAbsent bool) (added bool, err error) {
 	now := time.Now().Unix()
-	e.OriginalSystem = systems.Normalize(e.OriginalSystem)
+	games := NormalizeGames(e.Games)
+	if len(games) == 0 {
+		return false, fmt.Errorf("entry for %s has no game", e.RepoURL)
+	}
 	err = s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
-		if ifAbsent {
-			var n int
-			if err := s.DB.QueryRow(ctx, `SELECT COUNT(*) FROM recomps WHERE repo_url = $1`, e.RepoURL).Scan(&n); err != nil {
-				return err
-			} else if n > 0 {
+		existing, err := s.query(ctx, `WHERE repo_url = $1`, e.RepoURL)
+		if err != nil {
+			return err
+		}
+		// The repo keeps the platforms it already had (Remove takes them away).
+		var oses []string
+		if len(existing) > 0 {
+			if ifAbsent {
 				return nil
+			}
+			oses = existing[0].OSes
+			if _, err := s.DB.Exec(ctx, `DELETE FROM recomps WHERE repo_url = $1`, e.RepoURL); err != nil {
+				return err
 			}
 		}
 		added = true
 		for _, os := range e.OSes {
-			_, err := s.DB.Exec(ctx, `
-				INSERT INTO recomps (repo_url, game, original_system, kind, os, added_by, added_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7)
-				ON CONFLICT (repo_url, os) DO UPDATE SET
-					game = excluded.game, original_system = excluded.original_system,
-					kind = excluded.kind, added_by = excluded.added_by, added_at = excluded.added_at`,
-				e.RepoURL, e.Game, e.OriginalSystem, e.Kind, os, addedBy, now)
-			if err != nil {
-				return err
+			if !slices.Contains(oses, os) {
+				oses = append(oses, os)
+			}
+		}
+		for _, g := range games {
+			for _, os := range oses {
+				_, err := s.DB.Exec(ctx, `
+					INSERT INTO recomps (repo_url, game, original_system, kind, os, added_by, added_at)
+					VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+					e.RepoURL, g.Game, g.OriginalSystem, e.Kind, os, addedBy, now)
+				if err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -326,6 +454,30 @@ func (s *Store) Remove(ctx context.Context, repoURL string, oses []string) (int6
 	return total, err
 }
 
+// RemoveGames deletes the given games (matched case-insensitively on title and
+// system) from repoURL's entry, keeping its other games. The repo's extra text
+// goes once no game is left. It returns how many rows were deleted.
+func (s *Store) RemoveGames(ctx context.Context, repoURL string, games []GameRef) (int64, error) {
+	var total int64
+	err := s.DB.DoTxn(ctx, nil, func(ctx context.Context) error {
+		for _, g := range NormalizeGames(games) {
+			res, err := s.DB.Exec(ctx, `
+				DELETE FROM recomps WHERE repo_url = $1 AND game = $2 COLLATE NOCASE AND original_system = $3`,
+				repoURL, g.Game, g.OriginalSystem)
+			if err != nil {
+				return err
+			}
+			n, _ := res.RowsAffected()
+			total += n
+		}
+		_, err := s.DB.Exec(ctx, `
+			DELETE FROM recomp_extras WHERE repo_url = $1
+			AND NOT EXISTS (SELECT 1 FROM recomps WHERE repo_url = $1)`, repoURL)
+		return err
+	})
+	return total, err
+}
+
 // SetExtra stores the extra text for repoURL; an empty text clears it.
 func (s *Store) SetExtra(ctx context.Context, repoURL, text, by string) error {
 	if text == "" {
@@ -349,7 +501,7 @@ func (s *Store) GetByRepo(ctx context.Context, repoURL string) (*Entry, error) {
 	return &entries[0], nil
 }
 
-// GetByGames returns all entries whose game title is in games.
+// GetByGames returns all entries with a game whose title is in games.
 func (s *Store) GetByGames(ctx context.Context, games []string) ([]Entry, error) {
 	if len(games) == 0 {
 		return nil, nil
@@ -360,15 +512,16 @@ func (s *Store) GetByGames(ctx context.Context, games []string) ([]Entry, error)
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = g
 	}
-	return s.query(ctx, `WHERE game IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	return s.query(ctx, `WHERE repo_url IN (SELECT repo_url FROM recomps WHERE game IN (`+strings.Join(placeholders, ",")+`))`, args...)
 }
 
-// SearchGames does a case-insensitive substring search on game titles.
+// SearchGames does a case-insensitive substring search on game titles. Entries
+// come back whole, with all their games.
 func (s *Store) SearchGames(ctx context.Context, term string) ([]Entry, error) {
-	return s.query(ctx, `WHERE game LIKE '%' || $1 || '%' COLLATE NOCASE`, term)
+	return s.query(ctx, `WHERE repo_url IN (SELECT repo_url FROM recomps WHERE game LIKE '%' || $1 || '%' COLLATE NOCASE)`, term)
 }
 
-// All returns every entry, one per repository, ordered by game.
+// All returns every entry, one per repository, ordered by first game.
 func (s *Store) All(ctx context.Context) ([]Entry, error) {
 	return s.query(ctx, "")
 }
@@ -395,13 +548,14 @@ func (s *Store) Games(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
-// query loads rows matching where and groups them into one Entry per repo.
+// query loads rows matching where and groups them into one Entry per repo, its
+// games and OSes in the order they were stored. Entries are ordered by first game.
 func (s *Store) query(ctx context.Context, where string, args ...any) ([]Entry, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT repo_url, game, original_system, kind, os,
 			COALESCE((SELECT text FROM recomp_extras x WHERE x.repo_url = recomps.repo_url), '')
 		FROM recomps `+where+`
-		ORDER BY game, repo_url, id`, args...)
+		ORDER BY repo_url, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -410,19 +564,35 @@ func (s *Store) query(ctx context.Context, where string, args ...any) ([]Entry, 
 	idx := map[string]int{}
 	for rows.Next() {
 		var e Entry
+		var g GameRef
 		var os string
-		if err := rows.Scan(&e.RepoURL, &e.Game, &e.OriginalSystem, &e.Kind, &os, &e.Extra); err != nil {
+		if err := rows.Scan(&e.RepoURL, &g.Game, &g.OriginalSystem, &e.Kind, &os, &e.Extra); err != nil {
 			return nil, err
 		}
-		if i, ok := idx[e.RepoURL]; ok {
-			out[i].OSes = append(out[i].OSes, os)
-			continue
+		i, ok := idx[e.RepoURL]
+		if !ok {
+			i = len(out)
+			idx[e.RepoURL] = i
+			out = append(out, e)
 		}
-		e.OSes = []string{os}
-		idx[e.RepoURL] = len(out)
-		out = append(out, e)
+		if !slices.Contains(out[i].Games, g) {
+			out[i].Games = append(out[i].Games, g)
+		}
+		if !slices.Contains(out[i].OSes, os) {
+			out[i].OSes = append(out[i].OSes, os)
+		}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i].Primary().Game, out[j].Primary().Game
+		if a != b {
+			return a < b
+		}
+		return out[i].RepoURL < out[j].RepoURL
+	})
+	return out, nil
 }
 
 // SavePending stores a confirmation prompt.
@@ -698,7 +868,11 @@ func (s *Store) RenameGame(ctx context.Context, from, to, system string) (int, e
 		if err != nil || n == 0 {
 			return err
 		}
-		if _, err := s.DB.Exec(ctx, `UPDATE recomps SET game = $1 WHERE game = $2 AND original_system = $3`, to, from, system); err != nil {
+		// A repo that already lists the new title keeps that row; its old one goes.
+		if _, err := s.DB.Exec(ctx, `UPDATE OR IGNORE recomps SET game = $1 WHERE game = $2 AND original_system = $3`, to, from, system); err != nil {
+			return err
+		}
+		if _, err := s.DB.Exec(ctx, `DELETE FROM recomps WHERE game = $1 AND original_system = $2`, from, system); err != nil {
 			return err
 		}
 		_, err = s.DB.Exec(ctx, `

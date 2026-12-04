@@ -286,8 +286,8 @@ func TestLinkerCovers(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 	for _, e := range []store.Entry{
-		{RepoURL: "https://github.com/a/new", Game: "New Game", OriginalSystem: "PlayStation 2", Kind: "recomp", OSes: []string{"linux"}},
-		{RepoURL: "https://github.com/a/old", Game: "Old Game", OriginalSystem: "PlayStation 2", Kind: "recomp", OSes: []string{"linux"}},
+		{RepoURL: "https://github.com/a/new", Games: []store.GameRef{{Game: "New Game", OriginalSystem: "PlayStation 2"}}, Kind: "recomp", OSes: []string{"linux"}},
+		{RepoURL: "https://github.com/a/old", Games: []store.GameRef{{Game: "Old Game", OriginalSystem: "PlayStation 2"}}, Kind: "recomp", OSes: []string{"linux"}},
 	} {
 		if err := st.Add(ctx, e, "@mod:x"); err != nil {
 			t.Fatal(err)
@@ -397,10 +397,13 @@ func TestLinkerRenamesToIGDBTitle(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
 	for _, e := range []store.Entry{
-		{RepoURL: "https://github.com/a/six", Game: "Grand Theft Auto 6", OriginalSystem: "Xbox Series X/S", Kind: "recomp", OSes: []string{"windows", "linux"}},
-		{RepoURL: "https://github.com/a/six2", Game: "Grand Theft Auto 6", OriginalSystem: "Xbox Series X/S", Kind: "recomp", OSes: []string{"windows"}},
-		{RepoURL: "https://github.com/a/vi", Game: "Grand Theft Auto VI", OriginalSystem: "Xbox Series X/S", Kind: "recomp", OSes: []string{"windows"}},
-		{RepoURL: "https://github.com/a/sv", Game: "Pokémon Scarlet & Violet", OriginalSystem: "Nintendo Switch", Kind: "decomp", OSes: []string{"linux"}},
+		{RepoURL: "https://github.com/a/six", Games: []store.GameRef{{Game: "Grand Theft Auto 6", OriginalSystem: "Xbox Series X/S"}}, Kind: "recomp", OSes: []string{"windows", "linux"}},
+		{RepoURL: "https://github.com/a/six2", Games: []store.GameRef{{Game: "Grand Theft Auto 6", OriginalSystem: "Xbox Series X/S"}}, Kind: "recomp", OSes: []string{"windows"}},
+		{RepoURL: "https://github.com/a/vi", Games: []store.GameRef{{Game: "Grand Theft Auto VI", OriginalSystem: "Xbox Series X/S"}}, Kind: "recomp", OSes: []string{"windows"}},
+		{RepoURL: "https://github.com/a/sv", Games: []store.GameRef{{Game: "Pokémon Scarlet & Violet", OriginalSystem: "Nintendo Switch"}}, Kind: "decomp", OSes: []string{"linux"}},
+		// Its second game is renamed too.
+		{RepoURL: "https://github.com/a/pack", Games: []store.GameRef{{Game: "Pokémon Scarlet & Violet", OriginalSystem: "Nintendo Switch"},
+			{Game: "Grand Theft Auto 6", OriginalSystem: "Xbox Series X/S"}}, Kind: "recomp", OSes: []string{"windows"}},
 	} {
 		if err := st.Add(ctx, e, "@mod:x"); err != nil {
 			t.Fatal(err)
@@ -414,14 +417,15 @@ func TestLinkerRenamesToIGDBTitle(t *testing.T) {
 	all, _ := st.All(ctx)
 	got := map[string]string{}
 	for _, e := range all {
-		got[e.RepoURL] = e.Game
+		got[e.RepoURL] = strings.Join(e.Titles(), " + ")
 	}
 	for repo, want := range map[string]string{
 		"https://github.com/a/six":  "Grand Theft Auto VI",
 		"https://github.com/a/six2": "Grand Theft Auto VI",
 		"https://github.com/a/vi":   "Grand Theft Auto VI",
 		// Matched only through part of its title, so it keeps its own.
-		"https://github.com/a/sv": "Pokémon Scarlet & Violet",
+		"https://github.com/a/sv":   "Pokémon Scarlet & Violet",
+		"https://github.com/a/pack": "Pokémon Scarlet & Violet + Grand Theft Auto VI",
 	} {
 		if got[repo] != want {
 			t.Errorf("%s: game = %q, want %q", repo, got[repo], want)
@@ -459,7 +463,7 @@ func TestLinkerBackfillsTitles(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	ctx := context.Background()
-	if err := st.Add(ctx, store.Entry{RepoURL: "https://github.com/a/okami", Game: "Okami", OriginalSystem: "PlayStation 2", Kind: "decomp", OSes: []string{"linux"}}, "@mod:x"); err != nil {
+	if err := st.Add(ctx, store.Entry{RepoURL: "https://github.com/a/okami", Games: []store.GameRef{{Game: "Okami", OriginalSystem: "PlayStation 2"}}, Kind: "decomp", OSes: []string{"linux"}}, "@mod:x"); err != nil {
 		t.Fatal(err)
 	}
 	// Linked before titles were stored.
@@ -475,7 +479,7 @@ func TestLinkerBackfillsTitles(t *testing.T) {
 		t.Errorf("searched IGDB %d times, want 1", n)
 	}
 	all, _ := st.All(ctx)
-	if len(all) != 1 || all[0].Game != "Ōkami" {
+	if len(all) != 1 || all[0].Primary().Game != "Ōkami" {
 		t.Errorf("entries = %+v, want one titled Ōkami", all)
 	}
 }

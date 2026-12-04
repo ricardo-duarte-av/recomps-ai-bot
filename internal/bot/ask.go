@@ -52,11 +52,15 @@ type listTools struct {
 }
 
 type toolEntry struct {
-	Game      string   `json:"game,omitempty"`
-	System    string   `json:"original_system"`
-	Kind      string   `json:"kind"`
-	Platforms []string `json:"platforms"`
-	URL       string   `json:"url"`
+	Games     []toolGame `json:"games"`
+	Kind      string     `json:"kind"`
+	Platforms []string   `json:"platforms"`
+	URL       string     `json:"url"`
+}
+
+type toolGame struct {
+	Game   string `json:"game,omitempty"` // empty for toolkits
+	System string `json:"original_system"`
 }
 
 type toolGroup struct {
@@ -77,9 +81,9 @@ func (t *listTools) Search(a llm.SearchArgs) any {
 	var matched []store.Entry
 	for _, e := range t.entries {
 		switch {
-		case needle != "" && !strings.Contains(fold(e.Game), needle),
-			len(a.Titles) > 0 && !slices.Contains(a.Titles, e.Game),
-			len(a.Systems) > 0 && !slices.Contains(a.Systems, e.OriginalSystem),
+		case needle != "" && !slices.ContainsFunc(e.Titles(), func(t string) bool { return strings.Contains(fold(t), needle) }),
+			len(a.Titles) > 0 && !slices.ContainsFunc(e.Titles(), func(t string) bool { return slices.Contains(a.Titles, t) }),
+			len(a.Systems) > 0 && !slices.ContainsFunc(e.Systems(), func(s string) bool { return slices.Contains(a.Systems, s) }),
 			len(a.Kinds) > 0 && !slices.Contains(a.Kinds, e.Kind),
 			len(a.PlatformsAny) > 0 && !slices.ContainsFunc(a.PlatformsAny, func(p string) bool { return slices.Contains(e.OSes, p) }),
 			!containsAll(e.OSes, a.PlatformsAll),
@@ -88,7 +92,8 @@ func (t *listTools) Search(a llm.SearchArgs) any {
 		}
 		matched = append(matched, e)
 	}
-	games := titlesOfEntries(slices.DeleteFunc(slices.Clone(matched), func(e store.Entry) bool { return e.Kind == store.KindToolkit }))
+	games := titlesOfEntries(slices.DeleteFunc(slices.Clone(matched), func(e store.Entry) bool { return e.Kind == store.KindToolkit }),
+		gameFilter{a.Titles, a.Systems})
 	res := searchResult{TotalRepos: len(matched), DistinctGames: len(games), Entries: []toolEntry{}}
 	if a.GroupBy != "" {
 		res.Groups = toolGroups(groupCounts(matched, a.GroupBy))
@@ -123,7 +128,11 @@ func toToolEntry(e store.Entry) toolEntry {
 	for _, os := range sortOSes(e.OSes) {
 		platforms = append(platforms, oses.Display(os))
 	}
-	return toolEntry{Game: e.Game, System: e.OriginalSystem, Kind: e.Kind, Platforms: platforms, URL: e.RepoURL}
+	games := make([]toolGame, 0, len(e.Games))
+	for _, g := range e.Games {
+		games = append(games, toolGame{Game: g.Game, System: g.OriginalSystem})
+	}
+	return toolEntry{Games: games, Kind: e.Kind, Platforms: platforms, URL: e.RepoURL}
 }
 
 // fold lowercases s and strips accents, so "pokemon" matches "Pokémon".

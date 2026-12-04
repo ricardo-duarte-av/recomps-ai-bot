@@ -43,17 +43,17 @@ func repoName(repoURL string) string {
 }
 
 // announcement is the markdown posted to the announcements room for a new entry.
-// gameURL and systemURL link the game and original system to IGDB when not empty.
+// links link the games and original systems to IGDB when known.
 // credit ends it, e.g. "by [Some Mod](https://matrix.to/#/...)" or "auto-added".
-func announcement(e store.Entry, gameURL, systemURL, credit string) string {
+func announcement(e store.Entry, links igdbURLs, credit string) string {
 	kind := kindNoun(e.Kind)
 	platforms := oses.JoinDisplay(sortOSes(e.OSes))
-	system := mdLink(e.OriginalSystem, systemURL)
 	var what string
 	if e.Kind == store.KindToolkit {
-		what = fmt.Sprintf("a toolkit for %s games, running on %s", system, platforms)
+		what = fmt.Sprintf("a toolkit for %s games, running on %s", links.linkedSystem(e.Primary().OriginalSystem), platforms)
 	} else {
-		what = fmt.Sprintf("a %s of %s from %s for %s", kind, mdLink(e.Game, gameURL), system, platforms)
+		games := gamesFrom(e.Games, " from ", func(g store.GameRef) string { return mdLink(g.Game, links.game(g)) }, links.linkedSystem)
+		what = fmt.Sprintf("a %s of %s for %s", kind, games, platforms)
 	}
 	return fmt.Sprintf("New %s added to the DB: **%s**, %s - %s , %s",
 		kind, repoName(e.RepoURL), what, e.RepoURL, credit)
@@ -95,21 +95,6 @@ func (b *Bot) userDisplayName(ctx context.Context, roomID id.RoomID, userID id.U
 	return userID.String()
 }
 
-// igdbLinks returns the IGDB pages of e's game and original system ("" when
-// unknown or IGDB isn't configured), waiting at most 15 seconds for IGDB.
-func (b *Bot) igdbLinks(ctx context.Context, e store.Entry) (gameURL, systemURL string) {
-	if b.igdb == nil {
-		return "", ""
-	}
-	game := e.Game
-	if e.Kind == store.KindToolkit {
-		game = ""
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	return b.igdb.Links(ctx, game, e.OriginalSystem)
-}
-
 // announce posts a new entry to matrix.announce_room, if one is configured, ending
 // with credit (see announcement).
 func (b *Bot) announce(ctx context.Context, e store.Entry, credit string) {
@@ -117,12 +102,18 @@ func (b *Bot) announce(ctx context.Context, e store.Entry, credit string) {
 		return
 	}
 	log := zerolog.Ctx(ctx)
-	gameURL, systemURL := b.igdbLinks(ctx, e)
-	content := format.RenderMarkdown(announcement(e, gameURL, systemURL, credit), true, false)
-	// Toolkits get their system's logo; games their cover or a screenshot.
-	page := gameURL
-	if e.Kind == store.KindToolkit {
-		page = systemURL
+	links := b.igdbLinks(ctx, e)
+	content := format.RenderMarkdown(announcement(e, links, credit), true, false)
+	// Toolkits get their system's logo; games the cover or a screenshot of their
+	// first game IGDB knows.
+	page := links.system(e.Primary().OriginalSystem)
+	if e.Kind != store.KindToolkit {
+		page = ""
+		for _, g := range e.Games {
+			if page = links.game(g); page != "" {
+				break
+			}
+		}
 	}
 	if withImage, err := b.withIGDBImage(ctx, content, page); err != nil {
 		log.Warn().Err(err).Str("page", page).Msg("Failed to attach IGDB image to announcement; posting text only")

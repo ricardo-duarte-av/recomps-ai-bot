@@ -11,17 +11,17 @@ import (
 )
 
 func TestAddsSomethingNew(t *testing.T) {
-	existing := &store.Entry{Game: "Super Mario 64", OriginalSystem: "Nintendo 64", Kind: "decomp", OSes: []string{"windows", "linux"}}
+	existing := &store.Entry{Games: []store.GameRef{{Game: "Super Mario 64", OriginalSystem: "Nintendo 64"}}, Kind: "decomp", OSes: []string{"windows", "linux"}}
 	cases := []struct {
 		name   string
 		intent llm.Intent
 		want   bool
 	}{
 		{"bare link", llm.Intent{}, false},
-		{"same details", llm.Intent{Game: "Super Mario 64", Kind: "decomp", OSes: []string{"linux"}}, false},
+		{"same details", llm.Intent{Games: []store.GameRef{{Game: "Super Mario 64"}}, Kind: "decomp", OSes: []string{"linux"}}, false},
 		{"new platform", llm.Intent{OSes: []string{"macos"}}, true},
 		{"different kind", llm.Intent{Kind: "recomp"}, true},
-		{"different game", llm.Intent{Game: "Super Mario 64 DS"}, true},
+		{"different game", llm.Intent{Games: []store.GameRef{{Game: "Super Mario 64 DS"}}}, true},
 	}
 	for _, c := range cases {
 		if got := addsSomethingNew(existing, &c.intent); got != c.want {
@@ -31,7 +31,7 @@ func TestAddsSomethingNew(t *testing.T) {
 }
 
 func TestNoMatch(t *testing.T) {
-	got := noMatch(&llm.Intent{Kind: "decomp", Game: "Halo", OSes: []string{"linux"}})
+	got := noMatch(&llm.Intent{Kind: "decomp", Games: []store.GameRef{{Game: "Halo"}}, OSes: []string{"linux"}})
 	if want := "I don't have any decomp in the list for Halo on Linux."; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -40,9 +40,9 @@ func TestNoMatch(t *testing.T) {
 func TestFormatTitles(t *testing.T) {
 	var entries []store.Entry
 	for i := range 50 {
-		entries = append(entries, store.Entry{Game: string(rune('A'+i%26)) + "game", OriginalSystem: "N64", RepoURL: string(rune('a' + i))})
+		entries = append(entries, store.Entry{Games: []store.GameRef{{Game: string(rune('A'+i%26)) + "game", OriginalSystem: "N64"}}, RepoURL: string(rune('a' + i))})
 	}
-	out := formatTitles(entries, false)
+	out := formatTitles(entries, gameFilter{}, false)
 	if !strings.Contains(out, "50 repositories for 26 games") || strings.Contains(out, "more") {
 		t.Errorf("unexpected summary:\n%s", out)
 	}
@@ -52,7 +52,7 @@ func TestFormatResultListAll(t *testing.T) {
 	gta := func(n int) []store.Entry {
 		var out []store.Entry
 		for i := range n {
-			out = append(out, store.Entry{Game: "Grand Theft Auto VI", OriginalSystem: "Xbox", Kind: "recomp", RepoURL: fmt.Sprintf("https://x/%03d", i)})
+			out = append(out, store.Entry{Games: []store.GameRef{{Game: "Grand Theft Auto VI", OriginalSystem: "Xbox"}}, Kind: "recomp", RepoURL: fmt.Sprintf("https://x/%03d", i)})
 		}
 		return out
 	}
@@ -72,9 +72,9 @@ func TestFormatResultListAll(t *testing.T) {
 
 func TestToolkitsHiddenFromSearches(t *testing.T) {
 	entries := []store.Entry{
-		{Game: "Super Mario 64", OriginalSystem: "Nintendo 64", Kind: "recomp", RepoURL: "a"},
-		{OriginalSystem: "Nintendo 64", Kind: store.KindToolkit, RepoURL: "b"},
-		{OriginalSystem: "Nintendo 64", Kind: store.KindToolkit, RepoURL: "c"},
+		{Games: []store.GameRef{{Game: "Super Mario 64", OriginalSystem: "Nintendo 64"}}, Kind: "recomp", RepoURL: "a"},
+		{Games: []store.GameRef{{OriginalSystem: "Nintendo 64"}}, Kind: store.KindToolkit, RepoURL: "b"},
+		{Games: []store.GameRef{{OriginalSystem: "Nintendo 64"}}, Kind: store.KindToolkit, RepoURL: "c"},
 	}
 	shown, hidden := splitToolkits(slices.Clone(entries), "")
 	if len(shown) != 1 || hidden != 2 {
@@ -87,7 +87,7 @@ func TestToolkitsHiddenFromSearches(t *testing.T) {
 	if len(shown) != 2 || hidden != 0 {
 		t.Fatalf("toolkit search: shown %v, hidden %d", shown, hidden)
 	}
-	if got, want := formatEntries(shown), "**Nintendo 64** toolkits\n- toolkit — "; !strings.HasPrefix(got, want) {
+	if got, want := formatEntries(shown, gameFilter{}), "**Nintendo 64** toolkits\n- toolkit — "; !strings.HasPrefix(got, want) {
 		t.Errorf("formatEntries = %q, want prefix %q", got, want)
 	}
 	if got := noMatch(&llm.Intent{Kind: store.KindToolkit, Systems: []string{"PlayStation 3"}}); got != "I don't have any toolkit in the list for PlayStation 3." {
@@ -96,11 +96,11 @@ func TestToolkitsHiddenFromSearches(t *testing.T) {
 }
 
 func TestDescribe(t *testing.T) {
-	tk := store.Entry{OriginalSystem: "PlayStation 3", Kind: store.KindToolkit, OSes: []string{"linux", "windows"}}
+	tk := store.Entry{Games: []store.GameRef{{OriginalSystem: "PlayStation 3"}}, Kind: store.KindToolkit, OSes: []string{"linux", "windows"}}
 	if got, want := describe(tk), "toolkit for **PlayStation 3** games, running on Windows and Linux"; got != want {
 		t.Errorf("describe(toolkit) = %q, want %q", got, want)
 	}
-	g := store.Entry{Game: "Halo", OriginalSystem: "Xbox", Kind: "recomp", OSes: []string{"linux"}}
+	g := store.Entry{Games: []store.GameRef{{Game: "Halo", OriginalSystem: "Xbox"}}, Kind: "recomp", OSes: []string{"linux"}}
 	if got, want := describe(g), "recomp of **Halo** from Xbox, for Linux"; got != want {
 		t.Errorf("describe(game) = %q, want %q", got, want)
 	}
@@ -141,11 +141,11 @@ c
 func TestFormatEntriesGroupsInterleavedSystems(t *testing.T) {
 	game := "Ocarina of Time"
 	entries := []store.Entry{
-		{RepoURL: "https://a", Game: game, OriginalSystem: "Nintendo Switch 2", Kind: "recomp", OSes: []string{"linux"}},
-		{RepoURL: "https://b", Game: game, OriginalSystem: "Nintendo 64", Kind: "decomp", OSes: []string{"linux"}},
-		{RepoURL: "https://c", Game: game, OriginalSystem: "Nintendo Switch 2", Kind: "recomp", OSes: []string{"linux"}},
+		{RepoURL: "https://a", Games: []store.GameRef{{Game: game, OriginalSystem: "Nintendo Switch 2"}}, Kind: "recomp", OSes: []string{"linux"}},
+		{RepoURL: "https://b", Games: []store.GameRef{{Game: game, OriginalSystem: "Nintendo 64"}}, Kind: "decomp", OSes: []string{"linux"}},
+		{RepoURL: "https://c", Games: []store.GameRef{{Game: game, OriginalSystem: "Nintendo Switch 2"}}, Kind: "recomp", OSes: []string{"linux"}},
 	}
-	got := formatEntries(entries)
+	got := formatEntries(entries, gameFilter{})
 	want := "**Ocarina of Time** (Nintendo Switch 2)\n- recomp — Linux — https://a\n- recomp — Linux — https://c\n\n" +
 		"**Ocarina of Time** (Nintendo 64)\n- decomp — Linux — https://b\n"
 	if got != want {
@@ -155,12 +155,12 @@ func TestFormatEntriesGroupsInterleavedSystems(t *testing.T) {
 
 func TestSearchFallsBackToOtherKinds(t *testing.T) {
 	all := []store.Entry{
-		{Game: "Super Smash Bros. Melee", OriginalSystem: "GameCube", Kind: store.KindDecomp, OSes: []string{"linux"}, RepoURL: "a"},
-		{OriginalSystem: "GameCube", Kind: store.KindToolkit, OSes: []string{"linux"}, RepoURL: "b"},
-		{Game: "Halo", OriginalSystem: "Xbox", Kind: store.KindRecomp, OSes: []string{"windows"}, RepoURL: "c"},
+		{Games: []store.GameRef{{Game: "Super Smash Bros. Melee", OriginalSystem: "GameCube"}}, Kind: store.KindDecomp, OSes: []string{"linux"}, RepoURL: "a"},
+		{Games: []store.GameRef{{OriginalSystem: "GameCube"}}, Kind: store.KindToolkit, OSes: []string{"linux"}, RepoURL: "b"},
+		{Games: []store.GameRef{{Game: "Halo", OriginalSystem: "Xbox"}}, Kind: store.KindRecomp, OSes: []string{"windows"}, RepoURL: "c"},
 	}
 	melee := []string{"Super Smash Bros. Melee"}
-	recomp := &llm.Intent{Kind: store.KindRecomp, Game: "Super Smash Bros. Melee", Titles: melee}
+	recomp := &llm.Intent{Kind: store.KindRecomp, Games: []store.GameRef{{Game: "Super Smash Bros. Melee"}}, Titles: melee}
 
 	got, _, other := search(all, melee, recomp, true)
 	if !other || len(got) != 1 || got[0].RepoURL != "a" {

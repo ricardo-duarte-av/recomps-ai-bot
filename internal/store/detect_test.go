@@ -31,7 +31,7 @@ func TestDetectionBookkeeping(t *testing.T) {
 		t.Fatalf("pending before save: %v %v", p, err)
 	}
 	err = s.SavePending(ctx, Pending{EventID: "$e", RoomID: "!r", Action: "add",
-		Entry: Entry{RepoURL: url, Game: "G", OriginalSystem: "S", Kind: "recomp", OSes: []string{"linux"}, Detected: true}})
+		Entry: Entry{RepoURL: url, Games: []GameRef{{Game: "G", OriginalSystem: "S"}}, Kind: "recomp", OSes: []string{"linux"}, Detected: true}})
 	if err != nil {
 		t.Fatal(err)
 	}

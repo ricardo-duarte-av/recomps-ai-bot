@@ -49,9 +49,12 @@ func logLine(e store.Entry, l addLog) string {
 	}
 	platforms := oses.JoinDisplay(sortOSes(e.OSes))
 	if e.Kind == store.KindToolkit {
-		fmt.Fprintf(&sb, ", a toolkit for _%s_ games, for _%s_", escapeLinkText(e.OriginalSystem), platforms)
+		fmt.Fprintf(&sb, ", a toolkit for _%s_ games, for _%s_", escapeLinkText(e.Primary().OriginalSystem), platforms)
 	} else {
-		fmt.Fprintf(&sb, ", a %s for **%s** from _%s_ , for _%s_", e.Kind, escapeLinkText(e.Game), escapeLinkText(e.OriginalSystem), platforms)
+		games := gamesFrom(e.Games, " from ",
+			func(g store.GameRef) string { return "**" + escapeLinkText(g.Game) + "**" },
+			func(s string) string { return "_" + escapeLinkText(s) + "_" })
+		fmt.Fprintf(&sb, ", a %s for %s , for _%s_", e.Kind, games, platforms)
 	}
 	return sb.String()
 }

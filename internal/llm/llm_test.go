@@ -3,6 +3,8 @@ package llm
 import (
 	"slices"
 	"testing"
+
+	"github.com/ricardo-duarte-av/recomps-ai-bot/internal/store"
 )
 
 func TestResolveKnown(t *testing.T) {
@@ -24,5 +26,20 @@ func TestHasFilter(t *testing.T) {
 	}
 	if !(&Intent{Systems: []string{"N64"}}).HasFilter() {
 		t.Error("system should count as a filter")
+	}
+}
+
+func TestFillSystems(t *testing.T) {
+	got := fillSystems([]store.GameRef{{Game: "Doom", OriginalSystem: "MS-DOS"}, {Game: "Heretic"}, {Game: " Hexen "}, {Game: "doom", OriginalSystem: "MS-DOS"}})
+	want := []store.GameRef{{Game: "Doom", OriginalSystem: "MS-DOS"}, {Game: "Heretic", OriginalSystem: "MS-DOS"}, {Game: "Hexen", OriginalSystem: "MS-DOS"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("fillSystems = %+v, want %+v", got, want)
+	}
+	if got := ToolkitGames([]store.GameRef{{Game: "x", OriginalSystem: "Nintendo 64"}, {OriginalSystem: "Xbox"}}); !slices.Equal(got, []store.GameRef{{OriginalSystem: "Nintendo 64"}}) {
+		t.Errorf("ToolkitGames = %+v", got)
+	}
+	in := &Intent{Games: []store.GameRef{{OriginalSystem: "PlayStation 2"}}}
+	if in.System() != "PlayStation 2" || len(in.GameTitles()) != 0 || !in.HasFilter() {
+		t.Errorf("system-only intent: %+v", in)
 	}
 }

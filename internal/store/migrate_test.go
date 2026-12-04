@@ -58,12 +58,11 @@ func TestMigrateKindCheck(t *testing.T) {
 	if got, err := s.GetByRepo(ctx, "https://github.com/pret/pokeemerald"); err != nil || got == nil || got.Kind != "decomp" {
 		t.Fatalf("existing row after migration = %+v, %v", got, err)
 	}
-	e := Entry{RepoURL: "https://github.com/mnkyarts/projectavalanche", Game: "SSX (2012)",
-		OriginalSystem: "Xbox 360", Kind: "reimpl", OSes: []string{"windows", "linux"}}
+	e := Entry{RepoURL: "https://github.com/mnkyarts/projectavalanche", Games: []GameRef{{Game: "SSX (2012)", OriginalSystem: "Xbox 360"}}, Kind: "reimpl", OSes: []string{"windows", "linux"}}
 	if err := s.Add(ctx, e, "@mod:x"); err != nil {
 		t.Fatalf("adding reimpl after migration: %v", err)
 	}
-	if err := s.Add(ctx, Entry{RepoURL: "https://github.com/N64Recomp/N64Recomp", OriginalSystem: "Nintendo 64",
+	if err := s.Add(ctx, Entry{RepoURL: "https://github.com/N64Recomp/N64Recomp", Games: []GameRef{{OriginalSystem: "Nintendo 64"}},
 		Kind: KindToolkit, OSes: []string{"linux"}}, "@mod:x"); err != nil {
 		t.Fatalf("adding toolkit after migration: %v", err)
 	}
@@ -73,7 +72,7 @@ func TestMigrateKindCheck(t *testing.T) {
 	if skip, _ := s.ShouldSkipDetection(ctx, "https://github.com/a/dismissed"); !skip {
 		t.Error("dismissals should survive the migration")
 	}
-	if err := s.Add(ctx, Entry{RepoURL: "https://x/y", Game: "G", OriginalSystem: "S", Kind: "bogus", OSes: []string{"linux"}}, "@mod:x"); err == nil {
+	if err := s.Add(ctx, Entry{RepoURL: "https://x/y", Games: []GameRef{{Game: "G", OriginalSystem: "S"}}, Kind: "bogus", OSes: []string{"linux"}}, "@mod:x"); err == nil {
 		t.Fatal("constraint should still reject unknown kinds")
 	}
 }
@@ -114,5 +113,57 @@ func TestMigrateIGDBID(t *testing.T) {
 	}
 	if id, err := s.IGDBGameID(ctx, "https://www.igdb.com/games/x"); err != nil || id != 42 {
 		t.Errorf("IGDBGameID = %d, %v", id, err)
+	}
+}
+
+// TestMigrateMultiGame opens a database with the current kinds but rows unique
+// per repo and OS, and checks that a repo can then list several games.
+func TestMigrateMultiGame(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "old.db")
+	old, err := sql.Open("sqlite3-fk-wal", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`
+		CREATE TABLE recomps (
+			id              INTEGER PRIMARY KEY AUTOINCREMENT,
+			repo_url        TEXT NOT NULL,
+			game            TEXT NOT NULL,
+			original_system TEXT NOT NULL,
+			kind            TEXT NOT NULL CHECK (kind IN (` + kindList() + `)),
+			os              TEXT NOT NULL,
+			added_by        TEXT NOT NULL,
+			added_at        INTEGER NOT NULL,
+			UNIQUE (repo_url, os)
+		);
+		INSERT INTO recomps (repo_url, game, original_system, kind, os, added_by, added_at)
+		VALUES ('https://x/doom', 'Doom', 'MS-DOS', 'recomp', 'windows', '@mod:x', 1),
+			('https://x/doom', 'Doom', 'MS-DOS', 'recomp', 'linux', '@mod:x', 1);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	for range 2 { // the second open must be a no-op
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+	}
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := Entry{RepoURL: "https://x/doom", Kind: "recomp", OSes: []string{"windows"},
+		Games: []GameRef{{"Doom", "MS-DOS"}, {"Heretic", "MS-DOS"}}}
+	if err := s.Add(ctx, e, "@mod:x"); err != nil {
+		t.Fatalf("adding a second game after migration: %v", err)
+	}
+	got, _ := s.GetByRepo(ctx, e.RepoURL)
+	if got == nil || len(got.Games) != 2 || len(got.OSes) != 2 {
+		t.Fatalf("after migration = %+v", got)
 	}
 }

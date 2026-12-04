@@ -187,10 +187,7 @@ func (b *Bot) detectRepo(ctx context.Context, evt *event.Event, repo forge.Repo,
 		_ = b.store.MarkSeen(ctx, url, store.SeenNotGame)
 		return
 	}
-	entry := store.Entry{
-		RepoURL: url, Game: info.Game, OriginalSystem: info.OriginalSystem,
-		Kind: info.Kind, OSes: info.OSes, Detected: true,
-	}
+	entry := store.Entry{RepoURL: url, Games: info.Games, Kind: info.Kind, OSes: info.OSes, Detected: true}
 	if missing := missingInfo(entry); len(missing) > 0 {
 		// A game port or toolkit we couldn't fully describe: ask for help, and
 		// retry later rather than writing it off.
@@ -213,8 +210,7 @@ func (b *Bot) detectRepo(ctx context.Context, evt *event.Event, repo forge.Repo,
 // suggest posts a link-detection add prompt in evt's room.
 func (b *Bot) suggest(ctx context.Context, evt *event.Event, entry store.Entry) {
 	pings, mentions := b.suggestionPings(ctx, evt.RoomID)
-	gameURL, systemURL := b.igdbLinks(ctx, entry)
-	what := suggestionWhat(entry, gameURL, systemURL)
+	what := suggestionWhat(entry, b.igdbLinks(ctx, entry))
 
 	msg := fmt.Sprintf("Detected a %s not in the DB: %s , %s. Would you like to add it to the DB?\n\n"+
 		"A moderator can react with **%s** to add it or **%s** to dismiss it. If nobody answers within %s, I'll drop it and ask again the next time it's posted.",
@@ -226,13 +222,12 @@ func (b *Bot) suggest(ctx context.Context, evt *event.Event, entry store.Entry) 
 }
 
 // suggestionWhat describes a suggested entry, e.g. "**Game** from System, for
-// Windows", with the game and system linked to IGDB when the URLs aren't empty.
-func suggestionWhat(e store.Entry, gameURL, systemURL string) string {
-	system := mdLink(e.OriginalSystem, systemURL)
+// Windows", with the games and systems linked to IGDB when known.
+func suggestionWhat(e store.Entry, links igdbURLs) string {
 	if e.Kind == store.KindToolkit {
-		return fmt.Sprintf("for **%s** games, running on %s", system, oses.JoinDisplay(e.OSes))
+		return fmt.Sprintf("for **%s** games, running on %s", links.linkedSystem(e.Primary().OriginalSystem), oses.JoinDisplay(e.OSes))
 	}
-	return fmt.Sprintf("**%s** from %s, for %s", mdLink(e.Game, gameURL), system, oses.JoinDisplay(e.OSes))
+	return fmt.Sprintf("%s, for %s", gamesFrom(e.Games, " from ", links.bold, links.linkedSystem), oses.JoinDisplay(e.OSes))
 }
 
 // suggestionPings returns who a suggestion in room pings, as markdown for its last

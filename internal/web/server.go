@@ -12,6 +12,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,9 +28,12 @@ var staticFiles embed.FS
 
 var indexTmpl = template.Must(template.ParseFS(staticFiles, "static/index.html"))
 
-// Row is one repository as sent to the page.
+// Row is one game of one repository as sent to the page: a repository that
+// ports several games has a row for each, all with the same URL.
 type Row struct {
-	Game           string   `json:"game"`
+	Game string `json:"game"`
+	// Games lists every game title of the repository when it has more than one.
+	Games          []string `json:"games,omitempty"`
 	GameURL        string   `json:"game_url,omitempty"` // IGDB page
 	Cover          string   `json:"cover,omitempty"`    // cached cover picture, relative to the page
 	OriginalSystem string   `json:"system"`
@@ -119,23 +123,29 @@ func (s *Server) serveRecomps(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := make([]Row, 0, len(entries))
 	for _, e := range entries {
-		row := Row{Game: e.Game, OriginalSystem: e.OriginalSystem, Kind: e.Kind, URL: e.RepoURL, Extra: e.Extra,
-			SystemURL: links[store.IGDBSystemKey(e.OriginalSystem)].URL}
-		if e.Kind != store.KindToolkit {
-			g := links[store.IGDBGameKey(e.Game, e.OriginalSystem)]
-			row.GameURL = g.URL
-			if covers[g.ID] {
-				row.Cover = "covers/" + strconv.FormatInt(g.ID, 10)
+		var display []string
+		for _, os := range oses.All { // canonical order
+			if slices.Contains(e.OSes, os) {
+				display = append(display, oses.Display(os))
 			}
 		}
-		for _, os := range oses.All { // canonical order
-			for _, have := range e.OSes {
-				if have == os {
-					row.OSes = append(row.OSes, oses.Display(os))
+		var titles []string
+		if len(e.Games) > 1 {
+			titles = e.Titles()
+		}
+		for _, game := range e.Games {
+			row := Row{Game: game.Game, Games: titles, OriginalSystem: game.OriginalSystem, Kind: e.Kind,
+				URL: e.RepoURL, Extra: e.Extra, OSes: display,
+				SystemURL: links[store.IGDBSystemKey(game.OriginalSystem)].URL}
+			if e.Kind != store.KindToolkit {
+				g := links[store.IGDBGameKey(game.Game, game.OriginalSystem)]
+				row.GameURL = g.URL
+				if covers[g.ID] {
+					row.Cover = "covers/" + strconv.FormatInt(g.ID, 10)
 				}
 			}
+			rows = append(rows, row)
 		}
-		rows = append(rows, row)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

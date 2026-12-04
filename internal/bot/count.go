@@ -17,7 +17,7 @@ func formatCount(entries []store.Entry, toolkits int, intent *llm.Intent) string
 	var sb strings.Builder
 	n := len(entries)
 	fmt.Fprintf(&sb, "I have **%d** %s", n, countSubject(n, intent))
-	if games := len(titlesOfEntries(entries)); n > 0 && intent.Kind != store.KindToolkit && games != n {
+	if games := len(titlesOfEntries(entries, gameFilter{intent.Titles, intent.Systems})); n > 0 && intent.Kind != store.KindToolkit && games != n {
 		fmt.Fprintf(&sb, ", for %s", plural(games, "game", "games"))
 	}
 	if intent.Kind == "" && intent.GroupBy != "kind" {
@@ -51,8 +51,8 @@ func countSubject(n int, intent *llm.Intent) string {
 	}
 	s = strings.TrimPrefix(s, fmt.Sprint(n)+" ")
 	switch {
-	case intent.Game != "":
-		s += " of " + intent.Game
+	case len(intent.GameTitles()) > 0:
+		s += " of " + joinAnd(intent.GameTitles())
 	case len(intent.Titles) > 0 && len(intent.Titles) <= 3:
 		s += " of " + joinAnd(intent.Titles)
 	}
@@ -61,8 +61,8 @@ func countSubject(n int, intent *llm.Intent) string {
 		from = " for "
 	}
 	switch {
-	case intent.OriginalSystem != "":
-		s += from + intent.OriginalSystem
+	case intent.System() != "":
+		s += from + intent.System()
 	case len(intent.Systems) > 0:
 		s += from + joinAnd(intent.Systems)
 	}
@@ -78,7 +78,8 @@ type groupCount struct {
 }
 
 // groupCounts counts entries per group, most first. For "platform" an entry counts
-// once for each platform it runs on.
+// once for each platform it runs on, for "game" and "system" once for each of
+// its games and their original systems.
 func groupCounts(entries []store.Entry, by string) []groupCount {
 	counts := map[string]int{}
 	for _, e := range entries {
@@ -86,9 +87,16 @@ func groupCounts(entries []store.Entry, by string) []groupCount {
 		case "kind":
 			counts[e.Kind]++
 		case "system":
-			counts[e.OriginalSystem]++
+			for _, s := range e.Systems() {
+				counts[s]++
+			}
 		case "game":
-			counts[e.Game]++
+			if e.Kind == store.KindToolkit {
+				counts[""]++ // toolkits have no game
+			}
+			for _, t := range e.Titles() {
+				counts[t]++
+			}
 		case "platform":
 			for _, os := range e.OSes {
 				counts[oses.Display(os)]++

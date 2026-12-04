@@ -105,14 +105,14 @@ func (b *Bot) handleExtra(ctx context.Context, evt *event.Event, cmd extraCmd) {
 	}
 	log.Info().Str("repo", existing.RepoURL).Bool("cleared", cmd.clear).Msg("Updated extra text")
 	if cmd.clear {
-		b.reply(ctx, evt, fmt.Sprintf("Removed the extra info from %s (**%s**).", existing.RepoURL, existing.Game))
+		b.reply(ctx, evt, fmt.Sprintf("Removed the extra info from %s (**%s**).", existing.RepoURL, entryName(*existing)))
 		return
 	}
 	verb := "Added"
 	if existing.Extra != "" {
 		verb = "Replaced"
 	}
-	b.reply(ctx, evt, fmt.Sprintf("%s the extra info for %s (**%s**).", verb, existing.RepoURL, existing.Game))
+	b.reply(ctx, evt, fmt.Sprintf("%s the extra info for %s (**%s**).", verb, existing.RepoURL, entryName(*existing)))
 }
 
 // formatExtra renders stored extra text as a code block for a chat reply.

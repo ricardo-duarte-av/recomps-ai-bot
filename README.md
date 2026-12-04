@@ -32,8 +32,12 @@ Moderators (power level ≥ `moderator_level`, default 50):
 ```
 @recompbot add this repo to the list https://github.com/owner/repo
 @recompbot add this repo to the list https://github.com/owner/repo , a Super Mario 64 recomp for windows, linux and macos
+@recompbot add this repo to the list https://github.com/owner/repo , a Doom, Heretic and Hexen recomp from MS-DOS for windows
 @recompbot remove repo https://github.com/owner/repo from the list
+@recompbot remove Hexen from https://github.com/owner/repo
 ```
+
+**Several games in one repo:** a repository that ports several original games (e.g. a source port of Doom, Heretic and Hexen) is one entry that lists each game with its own original system. It's found by any of its games, listed under each of them in search results and on the web page, linked to IGDB per game, and counts once as a repository. Naming games in an `add` for a repo that's already listed replaces its games (name them all); `remove <game> from <repo>` takes some of them off and keeps the rest.
 
 Moderators can also attach free-form **extra info** to a repo that's already in the list, e.g. links to files it needs. Everything inside the code block is stored as-is (no AI involved) and shown in the web page's *Extra* column. Running it again replaces the text:
 
@@ -50,7 +54,7 @@ File2: https://example.org/file2
 
 Repositories can be on **any git host**: GitHub (and GitHub Enterprise), GitLab (gitlab.com or self-hosted, nested groups included), Gitea, Forgejo/Codeberg, SourceHut, cgit, and so on. Hosts the bot doesn't know are auto-detected; see `forges` in `config.yaml.sample` to set a host's type or an API token.
 
-For **add**, the bot fetches the README, asks the model which game, original system, kind (recomp, decomp, reimpl, i.e. a reimplementation, or toolkit; toolkits have no game, only the system they work on) and supported OSes it is, and anything the moderator states in the message overrides that. It then posts:
+For **add**, the bot fetches the README, asks the model which game or games, original system, kind (recomp, decomp, reimpl, i.e. a reimplementation, or toolkit; toolkits have no game, only the system they work on) and supported OSes it is, and anything the moderator states in the message overrides that. It then posts:
 
 > Adding https://github.com/owner/repo , a recomp of **Game** from System, for Windows, Linux and macOS.
 
@@ -97,7 +101,7 @@ Each supported target platform is stored as its own row. Targets can be operatin
 
 ## Web page
 
-The bot also serves a read-only page (default `http://<host>:8080/`) listing every entry with its game, original system, type, supported OSes, URL and extra info (links in it are clickable). It reads the database on every load and refreshes itself every minute.
+The bot also serves a read-only page (default `http://<host>:8080/`) listing every entry with its game (a repo with several games has a row under each), original system, type, supported OSes, URL and extra info (links in it are clickable). It reads the database on every load and refreshes itself every minute.
 
 - A global search box searches every column (case- and accent-insensitive, so `pokemon` finds `Pokémon`); each column also has its own filter.
 - Click a column header to sort. Filters and sort are kept in the URL, so a filtered view can be shared.

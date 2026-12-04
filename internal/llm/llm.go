@@ -34,12 +34,13 @@ func New(apiKey, model, baseURL, reasoningEffort string) *Client {
 
 // Intent is what the user wants, as understood from their message.
 type Intent struct {
-	Intent         string   `json:"intent"` // add | remove | query | complex_query | unknown
-	RepoURL        string   `json:"repo_url"`
-	Game           string   `json:"game"`
-	OriginalSystem string   `json:"original_system"`
-	Kind           string   `json:"kind"` // recomp | decomp | reimpl | toolkit | "" (unspecified)
-	OSes           []string `json:"oses"`
+	Intent  string `json:"intent"` // add | remove | query | complex_query | unknown
+	RepoURL string `json:"repo_url"`
+	// Games are the original games the user names, each with its original
+	// system when stated (a system alone, e.g. "N64 recomps", has an empty title).
+	Games []store.GameRef `json:"games"`
+	Kind  string          `json:"kind"` // recomp | decomp | reimpl | toolkit | "" (unspecified)
+	OSes  []string        `json:"oses"`
 
 	// Search filters (query intent only), resolved against what's in the list.
 	Titles  []string `json:"titles"`  // exact game titles in the list
@@ -54,8 +55,43 @@ var GroupBys = []string{"kind", "system", "platform", "game"}
 
 // HasFilter reports whether a query narrows the list down in any way.
 func (i *Intent) HasFilter() bool {
-	return i.RepoURL != "" || i.Game != "" || i.OriginalSystem != "" || i.Kind != "" ||
+	return i.RepoURL != "" || len(i.Games) > 0 || i.Kind != "" ||
 		len(i.OSes) > 0 || len(i.Titles) > 0 || len(i.Systems) > 0
+}
+
+// GameTitles returns the titles of the games the user named.
+func (i *Intent) GameTitles() []string {
+	return store.Entry{Games: i.Games}.Titles()
+}
+
+// System returns the first original system the user named, or "".
+func (i *Intent) System() string {
+	for _, g := range i.Games {
+		if g.OriginalSystem != "" {
+			return g.OriginalSystem
+		}
+	}
+	return ""
+}
+
+// fillSystems gives games without an original system the first one named,
+// since "a Doom and Heretic recomp from MS-DOS" names it once for both, then
+// normalizes them and drops duplicates.
+func fillSystems(games []store.GameRef) []store.GameRef {
+	system := ""
+	for _, g := range games {
+		if g.OriginalSystem != "" {
+			system = g.OriginalSystem
+			break
+		}
+	}
+	out := slices.Clone(games)
+	for i := range out {
+		if out[i].OriginalSystem == "" {
+			out[i].OriginalSystem = system
+		}
+	}
+	return store.NormalizeGames(out)
 }
 
 // RepoInfo is what was extracted from a README.
@@ -63,11 +99,12 @@ type RepoInfo struct {
 	// InScope is false for repos that are neither a recomp/decomp/reimpl/port of a
 	// specific game nor a recomp/decomp toolkit for a system (emulators, libraries,
 	// mods, unrelated software).
-	InScope        bool     `json:"in_scope"`
-	Game           string   `json:"game"`
-	OriginalSystem string   `json:"original_system"`
-	Kind           string   `json:"kind"`
-	OSes           []string `json:"oses"`
+	InScope bool `json:"in_scope"`
+	// Games are the original games the repository ports; a toolkit has one
+	// with an empty title and the system whose games it works on.
+	Games []store.GameRef `json:"games"`
+	Kind  string          `json:"kind"`
+	OSes  []string        `json:"oses"`
 }
 
 func strProp(desc string) map[string]any {
@@ -80,6 +117,14 @@ func enumProp(desc string, values ...string) map[string]any {
 
 func osesProp(desc string) map[string]any {
 	return map[string]any{"type": "array", "description": desc, "items": map[string]any{"type": "string", "enum": oses.All}}
+}
+
+// gamesProp is an array of {game, original_system} objects.
+func gamesProp(desc, gameDesc, systemDesc string) map[string]any {
+	return map[string]any{"type": "array", "description": desc, "items": objectSchema(map[string]any{
+		"game":            strProp(gameDesc),
+		"original_system": strProp(systemDesc),
+	})}
 }
 
 func objectSchema(props map[string]any) map[string]any {
@@ -103,16 +148,19 @@ Classify the message into exactly one intent:
 - "unknown": only messages with nothing to look up (greetings, thanks, "what can you do?", unrelated chat).
 Extract only what the user explicitly states; use "", [] or false for anything not stated. Do not guess.
 - repo_url: the repository URL if present.
-- game: the original game's title, spelled out in full when the user uses a well-known abbreviation (e.g. "OoT" => "The Legend of Zelda: Ocarina of Time", "SM64" => "Super Mario 64").
-- original_system: the console/platform the game originally ran on, if stated (e.g. "Nintendo 64", "Game Boy Advance", "PlayStation 2"), using the matching name from the canonical original systems below when one fits.
+- games: the original games the user names, one item per game, each with:
+  - game: the original game's title, spelled out in full when the user uses a well-known abbreviation (e.g. "OoT" => "The Legend of Zelda: Ocarina of Time", "SM64" => "Super Mario 64"); "" when only a system is named.
+  - original_system: the console/platform the game originally ran on, if stated (e.g. "Nintendo 64", "Game Boy Advance", "PlayStation 2"), using the matching name from the canonical original systems below when one fits.
+  A repository can port several games: "a Doom, Heretic and Hexen recomp from MS-DOS" => three items, each with original_system "MS-DOS" (a system stated once applies to every game). Never put several games in one item. "N64 recomps" => one item with game "" and original_system "Nintendo 64". [] if neither is stated.
 - kind: "recomp", "decomp" or "reimpl" (reimplementation) if stated; "toolkit" if the user asks about or adds tools for making recomps/decomps rather than games (recompilers, toolkits, frameworks, runtimes, e.g. "which N64 recompilers are there?", "tools to recompile PS3 games"); otherwise "".
 - oses: target platforms (operating systems or consoles) the user mentions (for add: platforms the port runs on; for query/remove: platforms the user wants to play on).
-Distinguish the original system (where the game came FROM) from target platforms (where the port RUNS): "a SNES recomp for 3DS" => original_system "Super Nintendo Entertainment System", oses ["3ds"]. In queries, "games from N64" or "N64 recomps" means original_system; "can I play X on my 3DS/Vita/Steam Deck" means oses.
+Distinguish the original system (where the game came FROM) from target platforms (where the port RUNS): "a SNES recomp for 3DS" => original_system "Super Nintendo Entertainment System", oses ["3ds"].
+For remove, games lists only the games the user wants taken off a repository that ports several ("remove Hexen from <repo>"); leave it [] when they want the whole repository removed. In queries, "games from N64" or "N64 recomps" means original_system; "can I play X on my 3DS/Vita/Steam Deck" means oses.
 For queries only, you are given the games currently in the list as "Title | Original system" lines. A line titled "` + store.ToolkitTitle + `" means the list has toolkits for that system; it is not a game.
 - titles: the exact titles (the part before " | ", copied character-for-character) of the games the user asks about, never "` + store.ToolkitTitle + `". Account for accents, abbreviations, subtitles, numbering and regional names ("Pokemon" == "Pokémon", "OoT" and "Zelda 64" == "Ocarina of Time"). A series name without a specific entry ("Zelda") matches every entry in the series. [] if the user didn't ask about specific games or none match.
 - systems: the exact original systems (the part after " | ", copied character-for-character) the user asks about, e.g. "N64 decomps" => every spelling of Nintendo 64 in the list. [] if not asked or none match.
 - list_all: true if the user explicitly asks to see every entry, of the whole list or of what matches their filters ("what's in the list?", "list everything", "list all entries for GTA", "show me every N64 decomp", "all repos for Zelda"). False for a plain question about a game or system ("do you have Zelda?").
-- count: true if the user asks how many entries match rather than which ones ("how many decomps?", "how many recomps from PS4?", "how many entries support Linux?", "number of N64 games in the list"). Counting questions are queries; put their filters in the fields above as usual ("support Linux" => oses ["linux"], "from PS4" => original_system and systems).
+- count: true if the user asks how many entries match rather than which ones ("how many decomps?", "how many recomps from PS4?", "how many entries support Linux?", "number of N64 games in the list"). Counting questions are queries; put their filters in the fields above as usual ("support Linux" => oses ["linux"], "from PS4" => a games item with that original_system, and systems).
 - group_by: if the user asks for a breakdown or a ranking, what to break the results down by: "kind" (recomps vs decomps vs reimpls), "system" (original console, e.g. "per console", "which system has the most recomps?"), "platform" (target platforms, e.g. "by OS", "which platform is best supported?") or "game" ("which game has the most ports?"); otherwise "".
 For add/remove, leave titles and systems empty, list_all and count false and group_by "".
 ` // osRules appended at runtime
@@ -120,13 +168,24 @@ For add/remove, leave titles and systems empty, list_all and count false and gro
 const readmePrompt = `You read the README (or, if no README was found, the web page) of a git repository that is a recompilation ("recomp", static recompilation / port of a game binary), a decompilation ("decomp", matching or non-matching source reconstruction) or a reimplementation ("reimpl", new code rebuilt from reverse-engineered behaviour and formats) of a video game, or a toolkit used to make them ("toolkit").
 The text may start with the repository's short description from its git host ("Repository description: ..."). Use it together with the README; when the README is terse or only uses internal names (ROM header titles like "DRACULA AGB1", code names), the description usually names the game properly.
 Extract:
-- game: the full official title of the original game (e.g. "Pokémon Emerald", "The Legend of Zelda: Majora's Mask"), never an internal ROM/header name or code name. "" for a toolkit.
-- original_system: the original console/platform (e.g. "Game Boy Advance", "Nintendo 64", "Xbox 360"); for a toolkit, the console whose games it works on. Use the matching name from the canonical original systems below, copied exactly; only if none fits, use the full common name. Nintendo Switch 2 (including "Nintendo Switch 2 Edition" releases) is "Nintendo Switch 2", not "Nintendo Switch".
+- games: the original games the repository ports, one item per game. Most repositories port one game; some port several games that share an engine or codebase (e.g. a source port of Doom, Heretic and Hexen => three items). Never join several titles in one item with "&", "and", "/" or commas. A compilation that was released as one product (e.g. "Super Mario All-Stars") is one game. For a toolkit, one item with game "". Each item has:
+  - game: the full official title of the original game (e.g. "Pokémon Emerald", "The Legend of Zelda: Majora's Mask"), never an internal ROM/header name or code name. "" for a toolkit.
+  - original_system: the original console/platform (e.g. "Game Boy Advance", "Nintendo 64", "Xbox 360"); for a toolkit, the console whose games it works on. Use the matching name from the canonical original systems below, copied exactly; only if none fits, use the full common name. Nintendo Switch 2 (including "Nintendo Switch 2 Edition" releases) is "Nintendo Switch 2", not "Nintendo Switch".
 - kind: "recomp" if it is a recompilation/port produced by recompiling the original binary, "decomp" if it is a decompilation project, "reimpl" if it is a reimplementation: the game rebuilt as new code from reverse-engineered behaviour and file formats, without decompiling or recompiling the original binary (e.g. OpenMW, OpenRCT2); "toolkit" if it is not a port of one game but a static recompiler, decompilation tooling or runtime for making recomps/decomps of many games of one console (e.g. N64Recomp, ps3recomp, PS2Recomp, decomp-toolkit).
 - oses: platforms (operating systems or consoles/handhelds) on which the resulting game (for a toolkit: the toolkit itself) runs natively, as stated by the README (supported platforms, release downloads, build instructions). For a decomp that only rebuilds the original ROM/executable (a matching decomp, no native port), list the operating systems its build instructions support (e.g. Linux, macOS, Windows/WSL); if they don't say, return [] and the bot will assume all desktop systems.
 If the README does not say, use "" or [].
-- in_scope: true only if this repository is a recompilation, decompilation, reimplementation or source port of one specific video game, or a toolkit as described above. False for emulators, general-purpose libraries, mods/randomizers/romhacks, launchers, game engines not tied to one game, and unrelated software.
+- in_scope: true only if this repository is a recompilation, decompilation, reimplementation or source port of one specific video game or of a set of specific games ported together, or a toolkit as described above. False for emulators, general-purpose libraries, mods/randomizers/romhacks, launchers, game engines not tied to one game, and unrelated software.
 ` // osRules appended at runtime
+
+// ToolkitGames reduces games to a toolkit's single GameRef: no title, and the
+// first original system named.
+func ToolkitGames(games []store.GameRef) []store.GameRef {
+	system := (&Intent{Games: games}).System()
+	if system == "" {
+		return nil
+	}
+	return []store.GameRef{{OriginalSystem: system}}
+}
 
 // DecompDefaultOSes are the platforms of a decomp whose README names none.
 var DecompDefaultOSes = []string{"windows", "linux", "macos"}
@@ -175,17 +234,17 @@ func (c *Client) complete(ctx context.Context, system, user, schemaName string, 
 // names can be resolved to exact stored values in the same call.
 func (c *Client) ParseIntent(ctx context.Context, message string, known []string) (*Intent, error) {
 	schema := objectSchema(map[string]any{
-		"intent":          enumProp("What the user wants", "add", "remove", "query", "complex_query", "unknown"),
-		"repo_url":        strProp("Repository URL, or empty"),
-		"game":            strProp("Original game title, or empty"),
-		"original_system": strProp("Original console/platform, or empty"),
-		"kind":            enumProp("recomp, decomp, reimpl, toolkit, or empty if not stated", append(slices.Clone(store.Kinds), "")...),
-		"oses":            osesProp("Target platforms (OSes or consoles) mentioned"),
-		"titles":          map[string]any{"type": "array", "description": "Query: exact known titles asked about", "items": map[string]any{"type": "string"}},
-		"systems":         map[string]any{"type": "array", "description": "Query: exact known original systems asked about", "items": map[string]any{"type": "string"}},
-		"list_all":        map[string]any{"type": "boolean", "description": "Query: user explicitly asks to see every matching entry"},
-		"count":           map[string]any{"type": "boolean", "description": "Query: user asks how many entries match"},
-		"group_by":        enumProp("Query: breakdown requested, or empty", append(slices.Clone(GroupBys), "")...),
+		"intent":   enumProp("What the user wants", "add", "remove", "query", "complex_query", "unknown"),
+		"repo_url": strProp("Repository URL, or empty"),
+		"games": gamesProp("Original games named, one item per game",
+			"Original game title, or empty", "Original console/platform, or empty"),
+		"kind":     enumProp("recomp, decomp, reimpl, toolkit, or empty if not stated", append(slices.Clone(store.Kinds), "")...),
+		"oses":     osesProp("Target platforms (OSes or consoles) mentioned"),
+		"titles":   map[string]any{"type": "array", "description": "Query: exact known titles asked about", "items": map[string]any{"type": "string"}},
+		"systems":  map[string]any{"type": "array", "description": "Query: exact known original systems asked about", "items": map[string]any{"type": "string"}},
+		"list_all": map[string]any{"type": "boolean", "description": "Query: user explicitly asks to see every matching entry"},
+		"count":    map[string]any{"type": "boolean", "description": "Query: user asks how many entries match"},
+		"group_by": enumProp("Query: breakdown requested, or empty", append(slices.Clone(GroupBys), "")...),
 	})
 	user := "Message: " + message + "\n\nGames in the list:\n"
 	if len(known) == 0 {
@@ -198,7 +257,7 @@ func (c *Client) ParseIntent(ctx context.Context, message string, known []string
 		return nil, err
 	}
 	out.OSes, _ = oses.NormalizeList(out.OSes)
-	out.OriginalSystem = systems.Normalize(out.OriginalSystem)
+	out.Games = fillSystems(out.Games)
 	out.Titles, out.Systems = resolveKnown(known, out.Titles, out.Systems)
 	return &out, nil
 }
@@ -227,11 +286,11 @@ func resolveKnown(known, titles, systems []string) (validTitles, validSystems []
 // ExtractFromReadme determines game/system/kind/OSes from a README.
 func (c *Client) ExtractFromReadme(ctx context.Context, repoURL, readme string) (*RepoInfo, error) {
 	schema := objectSchema(map[string]any{
-		"in_scope":        map[string]any{"type": "boolean", "description": "Whether this repository is a recomp/decomp/reimpl/source port of one specific game, or a recomp/decomp toolkit"},
-		"game":            strProp("Original game title, empty for a toolkit"),
-		"original_system": strProp("Original console/platform"),
-		"kind":            enumProp("recomp, decomp, reimpl or toolkit", append(slices.Clone(store.Kinds), "")...),
-		"oses":            osesProp("Platforms (OSes or consoles) the result runs on natively"),
+		"in_scope": map[string]any{"type": "boolean", "description": "Whether this repository is a recomp/decomp/reimpl/source port of one specific game or a set of specific games, or a recomp/decomp toolkit"},
+		"games": gamesProp("Original games the repository ports, one item per game",
+			"Original game title, empty for a toolkit", "Original console/platform"),
+		"kind": enumProp("recomp, decomp, reimpl or toolkit", append(slices.Clone(store.Kinds), "")...),
+		"oses": osesProp("Platforms (OSes or consoles) the result runs on natively"),
 	})
 	var out RepoInfo
 	user := "Repository: " + repoURL + "\n\n"
@@ -243,9 +302,9 @@ func (c *Client) ExtractFromReadme(ctx context.Context, repoURL, readme string) 
 		return nil, err
 	}
 	out.OSes, _ = oses.NormalizeList(out.OSes)
-	out.OriginalSystem = systems.Normalize(out.OriginalSystem)
+	out.Games = fillSystems(out.Games)
 	if out.Kind == store.KindToolkit {
-		out.Game = ""
+		out.Games = ToolkitGames(out.Games)
 	}
 	if out.Kind == store.KindDecomp && len(out.OSes) == 0 {
 		// Decomps are source code: they build on any desktop system even when the

@@ -30,13 +30,13 @@ func TestNamedMention(t *testing.T) {
 }
 
 func TestSuggestionWhat(t *testing.T) {
-	e := store.Entry{Game: "Pokémon Scarlet & Violet", OriginalSystem: "Nintendo Switch", Kind: store.KindRecomp, OSes: []string{"windows", "linux"}}
-	got := suggestionWhat(e, "https://www.igdb.com/games/pokemon-scarlet-violet", "https://www.igdb.com/platforms/switch")
+	e := store.Entry{Games: []store.GameRef{{Game: "Pokémon Scarlet & Violet", OriginalSystem: "Nintendo Switch"}}, Kind: store.KindRecomp, OSes: []string{"windows", "linux"}}
+	got := suggestionWhat(e, igdbURLs{store.IGDBGameKey("Pokémon Scarlet & Violet", "Nintendo Switch"): "https://www.igdb.com/games/pokemon-scarlet-violet", store.IGDBSystemKey("Nintendo Switch"): "https://www.igdb.com/platforms/switch"})
 	want := "**[Pokémon Scarlet & Violet](https://www.igdb.com/games/pokemon-scarlet-violet)** from [Nintendo Switch](https://www.igdb.com/platforms/switch), for Windows and Linux"
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
-	if got, want := suggestionWhat(e, "", ""), "**Pokémon Scarlet & Violet** from Nintendo Switch, for Windows and Linux"; got != want {
+	if got, want := suggestionWhat(e, nil), "**Pokémon Scarlet & Violet** from Nintendo Switch, for Windows and Linux"; got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
