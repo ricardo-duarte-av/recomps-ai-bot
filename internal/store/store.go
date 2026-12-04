@@ -152,6 +152,10 @@ type Entry struct {
 	// GamesOnly marks a remove prompt that takes only Games off the repository,
 	// keeping its other games.
 	GamesOnly bool `json:"games_only,omitempty"`
+	// OtherGames are games the README says the repository may also support,
+	// carried from classification to the add (in prompts and the detection
+	// cache) so they can be suggested once it's in. Never stored in the list.
+	OtherGames []GameRef `json:"other_games,omitempty"`
 }
 
 // UnmarshalJSON also reads payloads saved before entries had several games,

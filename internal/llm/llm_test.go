@@ -43,3 +43,12 @@ func TestFillSystems(t *testing.T) {
 		t.Errorf("system-only intent: %+v", in)
 	}
 }
+
+func TestOtherGames(t *testing.T) {
+	games := []store.GameRef{{Game: "Doom", OriginalSystem: "MS-DOS"}}
+	got := otherGames(games, []store.GameRef{{Game: "Doom II"}, {Game: "doom", OriginalSystem: "MS-DOS"}, {Game: " "}, {Game: "Doom 64", OriginalSystem: "N64"}})
+	want := []store.GameRef{{Game: "Doom II", OriginalSystem: "MS-DOS"}, {Game: "Doom 64", OriginalSystem: "Nintendo 64"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("otherGames = %+v, want %+v", got, want)
+	}
+}

@@ -187,7 +187,7 @@ func (b *Bot) detectRepo(ctx context.Context, evt *event.Event, repo forge.Repo,
 		_ = b.store.MarkSeen(ctx, url, store.SeenNotGame)
 		return
 	}
-	entry := store.Entry{RepoURL: url, Games: info.Games, Kind: info.Kind, OSes: info.OSes, Detected: true}
+	entry := store.Entry{RepoURL: url, Games: info.Games, Kind: info.Kind, OSes: info.OSes, OtherGames: info.OtherGames, Detected: true}
 	if missing := missingInfo(entry); len(missing) > 0 {
 		// A game port or toolkit we couldn't fully describe: ask for help, and
 		// retry later rather than writing it off.

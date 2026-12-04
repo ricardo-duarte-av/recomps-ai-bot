@@ -103,8 +103,12 @@ type RepoInfo struct {
 	// Games are the original games the repository ports; a toolkit has one
 	// with an empty title and the system whose games it works on.
 	Games []store.GameRef `json:"games"`
-	Kind  string          `json:"kind"`
-	OSes  []string        `json:"oses"`
+	// OtherGames are further games the README says the repository may also
+	// support (sequels or expansions it can run, other games of the same
+	// engine, partial or planned support), for a moderator to check.
+	OtherGames []store.GameRef `json:"other_games"`
+	Kind       string          `json:"kind"`
+	OSes       []string        `json:"oses"`
 }
 
 func strProp(desc string) map[string]any {
@@ -174,8 +178,28 @@ Extract:
 - kind: "recomp" if it is a recompilation/port produced by recompiling the original binary, "decomp" if it is a decompilation project, "reimpl" if it is a reimplementation: the game rebuilt as new code from reverse-engineered behaviour and file formats, without decompiling or recompiling the original binary (e.g. OpenMW, OpenRCT2); "toolkit" if it is not a port of one game but a static recompiler, decompilation tooling or runtime for making recomps/decomps of many games of one console (e.g. N64Recomp, ps3recomp, PS2Recomp, decomp-toolkit).
 - oses: platforms (operating systems or consoles/handhelds) on which the resulting game (for a toolkit: the toolkit itself) runs natively, as stated by the README (supported platforms, release downloads, build instructions). For a decomp that only rebuilds the original ROM/executable (a matching decomp, no native port), list the operating systems its build instructions support (e.g. Linux, macOS, Windows/WSL); if they don't say, return [] and the bot will assume all desktop systems.
 If the README does not say, use "" or [].
+- other_games: other specific games, not already in games, that the README says this repository may also support or run: sequels, expansions or other games of the same engine it can play (e.g. "also runs Doom II and Final Doom", "Heretic support is experimental"), or games it partly supports or plans to support. Same item format as games, each with its own original system. Only games the README ties to this repository's own support; not games mentioned as inspiration, related projects, other ports, credits or tools. [] when none (the usual case), and always [] for a toolkit.
 - in_scope: true only if this repository is a recompilation, decompilation, reimplementation or source port of one specific video game or of a set of specific games ported together, or a toolkit as described above. False for emulators, general-purpose libraries, mods/randomizers/romhacks, launchers, game engines not tied to one game, and unrelated software.
 ` // osRules appended at runtime
+
+// otherGames cleans up the games a repository may also support: titled, with
+// the system of its own games when none is given, and not one of games.
+func otherGames(games, others []store.GameRef) []store.GameRef {
+	system := (&Intent{Games: games}).System()
+	var out []store.GameRef
+	for _, g := range others {
+		if strings.TrimSpace(g.Game) == "" {
+			continue
+		}
+		if strings.TrimSpace(g.OriginalSystem) == "" {
+			g.OriginalSystem = system
+		}
+		out = append(out, g)
+	}
+	out = store.NormalizeGames(out)
+	known := store.Entry{Games: games}
+	return slices.DeleteFunc(out, func(g store.GameRef) bool { return known.HasGame(g.Game, g.OriginalSystem) })
+}
 
 // ToolkitGames reduces games to a toolkit's single GameRef: no title, and the
 // first original system named.
@@ -289,6 +313,8 @@ func (c *Client) ExtractFromReadme(ctx context.Context, repoURL, readme string) 
 		"in_scope": map[string]any{"type": "boolean", "description": "Whether this repository is a recomp/decomp/reimpl/source port of one specific game or a set of specific games, or a recomp/decomp toolkit"},
 		"games": gamesProp("Original games the repository ports, one item per game",
 			"Original game title, empty for a toolkit", "Original console/platform"),
+		"other_games": gamesProp("Other games the README says the repository may also support, or []",
+			"Original game title", "Original console/platform"),
 		"kind": enumProp("recomp, decomp, reimpl or toolkit", append(slices.Clone(store.Kinds), "")...),
 		"oses": osesProp("Platforms (OSes or consoles) the result runs on natively"),
 	})
@@ -303,8 +329,9 @@ func (c *Client) ExtractFromReadme(ctx context.Context, repoURL, readme string) 
 	}
 	out.OSes, _ = oses.NormalizeList(out.OSes)
 	out.Games = fillSystems(out.Games)
+	out.OtherGames = otherGames(out.Games, out.OtherGames)
 	if out.Kind == store.KindToolkit {
-		out.Games = ToolkitGames(out.Games)
+		out.Games, out.OtherGames = ToolkitGames(out.Games), nil
 	}
 	if out.Kind == store.KindDecomp && len(out.OSes) == 0 {
 		// Decomps are source code: they build on any desktop system even when the

@@ -119,3 +119,28 @@ func TestResolveGames(t *testing.T) {
 		t.Errorf("missingInfo with a game lacking its system = %v", got)
 	}
 }
+
+func TestOtherGamesText(t *testing.T) {
+	e := store.Entry{RepoURL: "https://github.com/a/doomport", Kind: store.KindRecomp, OSes: []string{"windows"},
+		Games: []store.GameRef{{Game: "Doom", OriginalSystem: "MS-DOS"}},
+		OtherGames: []store.GameRef{
+			{Game: "Doom II", OriginalSystem: "MS-DOS"},
+			{Game: "doom", OriginalSystem: "MS-DOS"}, // already listed
+			{Game: "Final Doom", OriginalSystem: "MS-DOS"},
+		}}
+	got := otherGamesText(e)
+	want := "**doomport** (https://github.com/a/doomport) is listed for **Doom** from MS-DOS, but its README suggests it may also support **Doom II** and **Final Doom** from MS-DOS. " +
+		"If it does, a moderator can add them with:\n\n```\nadd this repo to the list https://github.com/a/doomport , a recomp of Doom, Doom II and Final Doom from MS-DOS\n```"
+	if got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	// Nothing to suggest: no others, all already listed, or a toolkit.
+	e.OtherGames = []store.GameRef{{Game: "DOOM", OriginalSystem: "MS-DOS"}}
+	if got := otherGamesText(e); got != "" {
+		t.Errorf("already listed: %q", got)
+	}
+	e.OtherGames, e.Kind = []store.GameRef{{Game: "Doom II", OriginalSystem: "MS-DOS"}}, store.KindToolkit
+	if got := otherGamesText(e); got != "" {
+		t.Errorf("toolkit: %q", got)
+	}
+}

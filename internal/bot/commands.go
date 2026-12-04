@@ -198,7 +198,7 @@ func (b *Bot) handleAdd(ctx context.Context, evt *event.Event, text string, inte
 	} else if info, err := b.llm.ExtractFromReadme(ctx, repo.URL(), readme); err != nil {
 		log.Err(err).Msg("Failed to extract info from README")
 	} else {
-		entry.Games, entry.Kind, entry.OSes = info.Games, info.Kind, info.OSes
+		entry.Games, entry.Kind, entry.OSes, entry.OtherGames = info.Games, info.Kind, info.OSes, info.OtherGames
 	}
 	// Whatever the moderator stated explicitly wins over the README.
 	entry.Games = resolveGames(entry.Games, intent.Games)

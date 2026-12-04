@@ -39,6 +39,8 @@ Moderators (power level ≥ `moderator_level`, default 50):
 
 **Several games in one repo:** a repository that ports several original games (e.g. a source port of Doom, Heretic and Hexen) is one entry that lists each game with its own original system. It's found by any of its games, listed under each of them in search results and on the web page, linked to IGDB per game, and counts once as a repository. Naming games in an `add` for a repo that's already listed replaces its games (name them all); `remove <game> from <repo>` takes some of them off and keeps the rest.
 
+**Other games a repo may support:** when the bot reads a new repo's README (on `add` or link detection), it also asks the model for other games the README says the port may support (sequels or expansions it can run, other games of the same engine, partial or planned support). Once the entry is added (confirmed or auto-added) with only some of them, the bot posts a note in the announcements room naming them, with the `add` request that would list them all. Nothing changes until a moderator sends it; no one is pinged.
+
 Moderators can also attach free-form **extra info** to a repo that's already in the list, e.g. links to files it needs. Everything inside the code block is stored as-is (no AI involved) and shown in the web page's *Extra* column. Running it again replaces the text:
 
 ````

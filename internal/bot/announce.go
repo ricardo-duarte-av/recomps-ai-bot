@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg" // decode IGDB image sizes
 	_ "image/png"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,6 +124,46 @@ func (b *Bot) announce(ctx context.Context, e store.Entry, credit string) {
 	if _, err := b.client.SendMessageEvent(ctx, b.announceRoom, event.EventMessage, &content); err != nil {
 		log.Warn().Err(err).Msg("Failed to post announcement")
 	}
+}
+
+// otherGamesText is the message suggesting games the README says e's repository
+// may also support, or "" when there are none it doesn't already list. It
+// ends with the add request that would list them all.
+func otherGamesText(e store.Entry) string {
+	if e.Kind == store.KindToolkit {
+		return ""
+	}
+	others := slices.DeleteFunc(slices.Clone(e.OtherGames), func(g store.GameRef) bool {
+		return g.Game == "" || e.HasGame(g.Game, g.OriginalSystem)
+	})
+	if len(others) == 0 {
+		return ""
+	}
+	all := append(slices.Clone(e.Games), others...)
+	request := fmt.Sprintf("add this repo to the list %s , a %s of %s",
+		e.RepoURL, e.Kind, gamesFrom(all, " from ", func(g store.GameRef) string { return g.Game }, plainText))
+	return fmt.Sprintf("**%s** (%s) is listed for %s, but its README suggests it may also support %s. "+
+		"If it does, a moderator can add them with:\n\n```\n%s\n```",
+		repoName(e.RepoURL), e.RepoURL,
+		gamesFrom(e.Games, " from ", igdbURLs(nil).bold, plainText),
+		gamesFrom(others, " from ", igdbURLs(nil).bold, plainText),
+		request)
+}
+
+// suggestOtherGames posts otherGamesText for a newly added entry in the
+// announcements room, if one is configured, without pinging anyone.
+func (b *Bot) suggestOtherGames(ctx context.Context, e store.Entry) {
+	text := otherGamesText(e)
+	if b.announceRoom == "" || text == "" {
+		return
+	}
+	content := format.RenderMarkdown(text, true, false)
+	content.Mentions = &event.Mentions{}
+	if _, err := b.client.SendMessageEvent(ctx, b.announceRoom, event.EventMessage, &content); err != nil {
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to post other games suggestion")
+		return
+	}
+	zerolog.Ctx(ctx).Info().Str("repo", e.RepoURL).Interface("other_games", e.OtherGames).Msg("Suggested other games the repo may support")
 }
 
 // withIGDBImage turns a text message into an image of the IGDB page's game or

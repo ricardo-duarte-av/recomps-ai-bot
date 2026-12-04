@@ -132,6 +132,7 @@ func (b *Bot) handleReaction(ctx context.Context, evt *event.Event, promptID id.
 		b.logAdd(ctx, e, evt.RoomID, addLog{Manual: true, Update: existing != nil, By: evt.Sender.String(), RequestedBy: p.RequestedBy})
 		if existing == nil && err == nil {
 			b.announce(ctx, e, creditBy(b.userDisplayName(ctx, evt.RoomID, evt.Sender), evt.Sender))
+			b.suggestOtherGames(ctx, e)
 		}
 		b.igdb.Kick() // link the game on the web page
 	case "remove":
