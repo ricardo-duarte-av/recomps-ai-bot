@@ -10,6 +10,7 @@ import (
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/format"
+	"maunium.net/go/mautrix/id"
 
 	"github.com/ricardo-duarte-av/recomps-ai-bot/internal/forge"
 	"github.com/ricardo-duarte-av/recomps-ai-bot/internal/store"
@@ -119,15 +120,26 @@ func (b *Bot) runReleaseReport(ctx context.Context, until time.Time) bool {
 			log.Warn().Err(err).Msg("Failed to load IGDB links for the release report")
 		}
 	}
-	msgs := releaseReport(found, links, b.cfg.Releases.Location)
-	for i, md := range msgs {
+	header, msgs := releaseReport(found, links, b.cfg.Releases.Location)
+	// The header starts a thread that holds the report itself, so the room
+	// shows one message a day.
+	var root, last id.EventID
+	for i, md := range append([]string{header}, msgs...) {
 		content := format.RenderMarkdown(md, true, false)
 		content.MsgType = event.MsgNotice
 		content.Mentions = &event.Mentions{} // a report pings nobody
-		if _, err := b.client.SendMessageEvent(ctx, b.releasesRoom, event.EventMessage, &content); err != nil {
-			log.Err(err).Int("part", i+1).Msg("Failed to post release report")
+		if root != "" {
+			content.RelatesTo = (&event.RelatesTo{}).SetThread(root, last)
+		}
+		resp, err := b.client.SendMessageEvent(ctx, b.releasesRoom, event.EventMessage, &content)
+		if err != nil {
+			log.Err(err).Int("part", i).Msg("Failed to post release report")
 			return true
 		}
+		if root == "" {
+			root = resp.EventID
+		}
+		last = resp.EventID
 	}
 	log.Info().Int("messages", len(msgs)).Stringer("room", b.releasesRoom).Msg("Posted release report")
 	return true
@@ -139,10 +151,11 @@ type repoReleases struct {
 	Releases []forge.Release
 }
 
-// releaseReport renders the report as markdown messages: one section per game
+// releaseReport renders the report as a markdown header, which starts the
+// thread, and the markdown messages posted in it: one section per game
 // (toolkits per system), then each repo, then its releases, newest first.
 // Sections are never split between messages.
-func releaseReport(found []repoReleases, links map[string]store.IGDBLink, loc *time.Location) []string {
+func releaseReport(found []repoReleases, links map[string]store.IGDBLink, loc *time.Location) (string, []string) {
 	type group struct {
 		title   string
 		repos   []repoReleases
@@ -183,7 +196,6 @@ func releaseReport(found []repoReleases, links map[string]store.IGDBLink, loc *t
 		plural(total, "release", "releases"), plural(len(found), "repository", "repositories"))
 	var msgs []string
 	var cur strings.Builder
-	cur.WriteString(header + "\n")
 	for _, g := range sorted {
 		var sec strings.Builder
 		sec.WriteString("\n" + g.title + "\n")
@@ -200,11 +212,10 @@ func releaseReport(found []repoReleases, links map[string]store.IGDBLink, loc *t
 		if cur.Len()+sec.Len() > maxReportBytes && cur.Len() > 0 {
 			msgs = append(msgs, strings.TrimSpace(cur.String()))
 			cur.Reset()
-			cur.WriteString("**New releases (continued)**\n")
 		}
 		cur.WriteString(sec.String())
 	}
-	return append(msgs, strings.TrimSpace(cur.String()))
+	return header, append(msgs, strings.TrimSpace(cur.String()))
 }
 
 // releaseLine is one release: its tag linked to the release page, its name when

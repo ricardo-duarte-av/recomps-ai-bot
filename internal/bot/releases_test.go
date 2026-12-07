@@ -45,10 +45,11 @@ func TestReleaseReport(t *testing.T) {
 			Releases: []forge.Release{{Tag: "nightly", URL: "u", Published: at, Prerelease: true}}},
 	}
 	links := map[string]store.IGDBLink{store.IGDBGameKey("Super Mario 64", "Nintendo 64"): {URL: "https://www.igdb.com/games/super-mario-64"}}
-	msgs := releaseReport(found, links, time.UTC)
-	want := `**New releases in the last 24 hours:** 5 releases in 4 repositories
-
-**[Super Mario 64](https://www.igdb.com/games/super-mario-64)** (Nintendo 64)
+	header, msgs := releaseReport(found, links, time.UTC)
+	if want := "**New releases in the last 24 hours:** 5 releases in 4 repositories"; header != want {
+		t.Errorf("header %q, want %q", header, want)
+	}
+	want := `**[Super Mario 64](https://www.igdb.com/games/super-mario-64)** (Nintendo 64)
 - https://github.com/c/sm64 (decomp)
   - [nightly](u) (pre-release) · Nov 26 14:03
 
@@ -72,7 +73,7 @@ Toolkits for Nintendo 64
 		many = append(many, repoReleases{Entry: store.Entry{RepoURL: "https://github.com/o/r" + itoa(i), Games: []store.GameRef{{Game: "Game " + itoa(i), OriginalSystem: "PC"}}, Kind: "decomp"},
 			Releases: []forge.Release{rel("v1", "")}})
 	}
-	msgs = releaseReport(many, nil, time.UTC)
+	_, msgs = releaseReport(many, nil, time.UTC)
 	if len(msgs) < 2 {
 		t.Fatalf("400 games fit in %d message(s)", len(msgs))
 	}
@@ -80,7 +81,7 @@ Toolkits for Nintendo 64
 		if len(m) > maxReportBytes {
 			t.Errorf("message %d is %d bytes", i, len(m))
 		}
-		if i > 0 && !strings.HasPrefix(m, "**New releases (continued)**\n\n**Game ") {
+		if !strings.HasPrefix(m, "**Game ") {
 			t.Errorf("message %d starts %q", i, m[:60])
 		}
 	}
