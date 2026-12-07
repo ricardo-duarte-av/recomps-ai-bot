@@ -64,7 +64,7 @@ func kindList() string {
 	return strings.Join(quoted, ", ")
 }
 
-var schema = fmt.Sprintf(recompsTable, "recomps", kindList()) + `
+var schema = fmt.Sprintf(recompsTable, "recomps", kindList()) + webSessionsTable + `
 CREATE INDEX IF NOT EXISTS recomps_game_idx ON recomps (game);
 
 -- Optional free-form notes per repository (e.g. links to files it needs). Kept apart
@@ -652,9 +652,12 @@ func (s *Store) HasPending(ctx context.Context, eventID string) (bool, error) {
 	return n > 0, err
 }
 
-// PurgeExpired removes stale confirmation prompts.
+// PurgeExpired removes stale confirmation prompts and web page sign-ins.
 func (s *Store) PurgeExpired(ctx context.Context) error {
-	_, err := s.DB.Exec(ctx, `DELETE FROM pending_actions WHERE created_at <= $1`, time.Now().Add(-PendingTTL).Unix())
+	if _, err := s.DB.Exec(ctx, `DELETE FROM pending_actions WHERE created_at <= $1`, time.Now().Add(-PendingTTL).Unix()); err != nil {
+		return err
+	}
+	_, err := s.DB.Exec(ctx, `DELETE FROM web_sessions WHERE expires_at <= $1`, time.Now().Unix())
 	return err
 }
 

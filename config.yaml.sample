@@ -123,9 +123,15 @@ detect:
   auto_level: 10
 
 web:
-  # Read-only, searchable page listing everything in the database.
+  # Searchable page listing everything in the database (read-only unless
+  # public_url is set, see below).
   enabled: true
   # Address and port to listen on. Keep 0.0.0.0 inside Docker; change the port
   # here and in docker-compose.yaml together.
   listen: "0.0.0.0:8080"
   title: "Recomps & Decomps"
+  # The page's public address. Set it (together with matrix.log_room) to let
+  # moderators edit entries on the page: a moderator of the log room says
+  # "web login" there and gets a one-time sign-in link. Serve the page over
+  # HTTPS (e.g. behind a reverse proxy) when editing is on.
+  public_url: ""      # e.g. https://recomps.example.org/

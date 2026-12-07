@@ -103,14 +103,17 @@ Each supported target platform is stored as its own row. Targets can be operatin
 
 ## Web page
 
-The bot also serves a read-only page (default `http://<host>:8080/`) listing every entry with its game (a repo with several games has a row under each), original system, type, supported OSes, URL and extra info (links in it are clickable). It reads the database on every load and refreshes itself every minute.
+The bot also serves a page (default `http://<host>:8080/`) listing every entry with its game (a repo with several games has a row under each), original system, type, supported OSes, URL and extra info (links in it are clickable). It reads the database on every load and refreshes itself every minute.
+
+**Editing on the page:** set `web.public_url` (the page's address, e.g. `https://recomps.example.org/`) and `matrix.log_room`, and moderators can fix entries on the page: their games and original systems, type, platforms and extra info (not the repository URL; adding and removing entries stays in chat). To sign in, a moderator of the log room says `@recompbot web login` **in the log room** (the command is refused everywhere else) and gets a link that works once, for 15 minutes. The token is in the link's `#` part, which browsers never send to a server, so link previews can't use it up. Opening the link signs that browser in for 30 days (an HTTP-only, same-site cookie, HTTPS-only when `public_url` is `https`), and each row gets an **Edit** button. Every save checks again that the user is still a moderator of the log room. The log room is told when someone signs in and what each edit changed, e.g. *Edited https://github.com/... on the web page by [Some Mod](...): games **Zelda** from _N64_ → **Zelda OoT** from _Nintendo 64_; platforms _Windows_ → _Windows and Linux_*. Edited games are linked to IGDB again. Only hashes of the sign-in tokens are stored.
 
 - A global search box searches every column (case- and accent-insensitive, so `pokemon` finds `Pokémon`); each column also has its own filter.
 - Click a column header to sort. Filters and sort are kept in the URL, so a filtered view can be shared.
 - No external libraries or CDNs: about 15 KB of HTML, CSS and JS, embedded in the binary. Light and dark mode follow the system setting.
 - The JSON is at `/api/recomps`; `/healthz` returns `ok`.
+- When editing is on, serve the page over HTTPS (e.g. behind a reverse proxy) so the sign-in cookie isn't sent in the clear.
 
-Configure it under `web:` in `config.yaml` (`listen` address/port, `title`, or `enabled: false`), and keep the port in `docker-compose.yaml` in sync.
+Configure it under `web:` in `config.yaml` (`listen` address/port, `title`, `public_url`, or `enabled: false`), and keep the port in `docker-compose.yaml` in sync.
 
 ## Running with Docker Compose
 

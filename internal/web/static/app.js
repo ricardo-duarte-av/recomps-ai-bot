@@ -17,6 +17,8 @@
   let rows = [];
   let sort = { col: "game", dir: 1 };
   let lastJSON = "";
+  // The signed-in user's Matrix ID when they may edit entries, else "".
+  let editor = "";
 
   // Case- and accent-insensitive: "pokemon" matches "Pokémon".
   const norm = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -205,6 +207,14 @@
       highlight(also, "Also: " + others.join(", "), words);
       url.append(also);
     }
+    if (editor) {
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "edit"; btn.textContent = "Edit";
+      btn.addEventListener("click", () => openEditor(r.url));
+      const wrap = document.createElement("div");
+      wrap.append(btn);
+      url.append(wrap);
+    }
 
     const extra = td("extra");
     renderExtra(extra, r.extra, words);
@@ -253,6 +263,176 @@
     }
   }
 
+  // ---- Signing in and editing (moderators, with a link from the bot) ----
+
+  const notice = $("#notice");
+  function showNotice(text, bad) {
+    notice.textContent = text;
+    notice.classList.toggle("bad", !!bad);
+    notice.hidden = !text;
+  }
+
+  async function api(method, path, body) {
+    const opts = { method, cache: "no-store", credentials: "same-origin", headers: {} };
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(path, opts);
+    let data = {};
+    try { data = await res.json(); } catch { /* not JSON */ }
+    if (!res.ok) throw new Error(data.error || res.status + " " + res.statusText);
+    return data;
+  }
+
+  function setEditor(user) {
+    const changed = editor !== (user || "");
+    editor = user || "";
+    $("#account").hidden = !editor;
+    $("#account-name").textContent = editor ? "Signed in as " + editor : "";
+    if (changed && rows.length) render();
+  }
+
+  async function checkSignIn() {
+    // A sign-in link from the bot carries its one-time token in the fragment.
+    const m = location.hash.match(/^#login=([A-Za-z0-9_-]+)$/);
+    if (m) {
+      history.replaceState(null, "", location.pathname + location.search);
+      try {
+        const data = await api("POST", "api/login", { token: m[1] });
+        showNotice("Signed in as " + data.user + ". Use the Edit buttons to change entries.");
+      } catch (err) {
+        showNotice(err.message, true);
+      }
+    }
+    try {
+      const me = await api("GET", "api/me");
+      setEditor(me.editing ? me.user : "");
+    } catch { /* stay read-only */ }
+  }
+
+  $("#logout").addEventListener("click", async () => {
+    try { await api("POST", "api/logout", {}); } catch { /* signed out anyway */ }
+    setEditor("");
+    showNotice("Signed out.");
+  });
+
+  const dlg = $("#edit");
+  const form = $("#edit-form");
+  const kindSel = $("#edit-kind");
+  const gamesEl = $("#edit-games");
+  const platformsEl = $("#edit-platforms");
+  const extraEl = $("#edit-extra");
+  const errorEl = $("#edit-error");
+  const saveBtn = $("#edit-save");
+  let editing = null; // the entry being edited, as stored
+
+  function showError(text) { errorEl.textContent = text; errorEl.hidden = !text; }
+
+  function gameRow(g) {
+    const row = document.createElement("div");
+    row.className = "game-row";
+    const title = Object.assign(document.createElement("input"), {
+      type: "text", value: g.game || "", placeholder: "Game title", className: "title", maxLength: 200,
+    });
+    title.setAttribute("aria-label", "Game title");
+    title.setAttribute("list", "dl-game");
+    const system = Object.assign(document.createElement("input"), {
+      type: "text", value: g.original_system || "", placeholder: "Original system", className: "system", maxLength: 100,
+    });
+    system.setAttribute("aria-label", "Original system");
+    system.setAttribute("list", "dl-system");
+    const remove = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove", className: "small" });
+    remove.addEventListener("click", () => { row.remove(); syncGames(); });
+    row.append(title, system, remove);
+    return row;
+  }
+
+  // Toolkits have no game title, only the system they're for.
+  function syncGames() {
+    const toolkit = kindSel.value === "toolkit";
+    $("#edit-games-legend").textContent = toolkit ? "Original systems" : "Games";
+    $("#edit-add-game").textContent = toolkit ? "Add a system" : "Add a game";
+    const list = [...gamesEl.children];
+    for (const row of list) {
+      row.classList.toggle("toolkit", toolkit);
+      row.querySelector(".title").hidden = toolkit;
+      row.querySelector("button").disabled = list.length === 1;
+    }
+  }
+
+  async function openEditor(url) {
+    showNotice("");
+    let data;
+    try {
+      data = await api("GET", "api/entry?url=" + encodeURIComponent(url));
+    } catch (err) {
+      showNotice("Couldn't open " + url + " for editing: " + err.message, true);
+      if (/sign|401/i.test(err.message)) setEditor("");
+      return;
+    }
+    editing = data.entry;
+    $("#edit-repo").textContent = editing.repo_url;
+    kindSel.replaceChildren(...data.kinds.map((k) => Object.assign(document.createElement("option"), { value: k, textContent: k })));
+    kindSel.value = editing.kind;
+    gamesEl.replaceChildren(...editing.games.map(gameRow));
+    platformsEl.replaceChildren(...data.platforms.map((p) => {
+      const label = document.createElement("label");
+      const box = Object.assign(document.createElement("input"), { type: "checkbox", value: p.id, checked: editing.oses.includes(p.id) });
+      label.append(box, p.name);
+      return label;
+    }));
+    extraEl.value = editing.extra || "";
+    showError("");
+    saveBtn.disabled = false;
+    syncGames();
+    dlg.showModal();
+  }
+
+  kindSel.addEventListener("change", syncGames);
+  $("#edit-add-game").addEventListener("click", () => {
+    const last = gamesEl.lastElementChild;
+    const row = gameRow({ original_system: last ? last.querySelector(".system").value : "" });
+    gamesEl.append(row);
+    syncGames();
+    row.querySelector(kindSel.value === "toolkit" ? ".system" : ".title").focus();
+  });
+  $("#edit-cancel").addEventListener("click", () => dlg.close());
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!editing) return;
+    const toolkit = kindSel.value === "toolkit";
+    const games = [...gamesEl.children].map((row) => ({
+      game: toolkit ? "" : row.querySelector(".title").value.trim(),
+      original_system: row.querySelector(".system").value.trim(),
+    }));
+    const entry = {
+      repo_url: editing.repo_url,
+      kind: kindSel.value,
+      games,
+      oses: [...platformsEl.querySelectorAll("input:checked")].map((b) => b.value),
+      extra: extraEl.value,
+    };
+    if (games.some((g) => !g.original_system || (!toolkit && !g.game))) {
+      showError(toolkit ? "Every row needs an original system." : "Every game needs a title and an original system.");
+      return;
+    }
+    if (!entry.oses.length) { showError("Pick at least one platform."); return; }
+    saveBtn.disabled = true;
+    showError("");
+    try {
+      await api("POST", "api/entry", entry);
+      dlg.close();
+      showNotice("Saved " + entry.repo_url + ".");
+      lastJSON = "";
+      load();
+    } catch (err) {
+      showError(err.message);
+      saveBtn.disabled = false;
+    }
+  });
+
   let debounce;
   const onInput = () => {
     clearTimeout(debounce);
@@ -289,4 +469,5 @@
 
   readState();
   load();
+  checkSignIn();
 })();

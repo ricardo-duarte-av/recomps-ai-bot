@@ -104,12 +104,21 @@ const (
 	MentionNone       = "none"
 )
 
-// Web configures the public read-only list page.
+// Web configures the public list page.
 type Web struct {
 	// Enabled defaults to true when unset.
 	Enabled *bool  `yaml:"enabled"`
 	Listen  string `yaml:"listen"`
 	Title   string `yaml:"title"`
+	// PublicURL is the page's address as people open it, e.g.
+	// https://recomps.example.org/. With matrix.log_room it turns on editing:
+	// moderators of the log room ask the bot there for a sign-in link.
+	PublicURL string `yaml:"public_url"`
+}
+
+// CanEdit reports whether entries can be edited on the web page.
+func (c *Config) CanEdit() bool {
+	return c.Web.IsEnabled() && c.Web.PublicURL != "" && c.Matrix.LogRoom != ""
 }
 
 // IsEnabled reports whether the web page should be served.
@@ -207,6 +216,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Web.Title == "" {
 		c.Web.Title = "Recomps & Decomps"
+	}
+	if c.Web.PublicURL != "" && !strings.HasSuffix(c.Web.PublicURL, "/") {
+		c.Web.PublicURL += "/"
 	}
 	if c.Database.Path == "" {
 		c.Database.Path = "/data/sqlite.db"

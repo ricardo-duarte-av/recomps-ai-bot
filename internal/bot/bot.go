@@ -208,7 +208,9 @@ func (b *Bot) commandRoom(room id.RoomID) bool {
 }
 
 func (b *Bot) onMessage(ctx context.Context, evt *event.Event) {
-	if evt.Sender == b.userID || b.ignored[evt.Sender] || !b.commandRoom(evt.RoomID) {
+	// The log room takes one command: "web login", for a web page sign-in link.
+	logOnly := !b.commandRoom(evt.RoomID) && b.logRoom != "" && evt.RoomID == b.logRoom
+	if evt.Sender == b.userID || b.ignored[evt.Sender] || (!b.commandRoom(evt.RoomID) && !logOnly) {
 		return
 	}
 	if time.UnixMilli(evt.Timestamp).Before(b.startTime) {
@@ -239,6 +241,17 @@ func (b *Bot) onMessage(ctx context.Context, evt *event.Event) {
 		}
 	} else if mentioned {
 		text = b.stripMention(text)
+	}
+	if logOnly {
+		if mentioned && webLoginCommand(text) {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				log := b.log.With().Stringer("room", evt.RoomID).Stringer("sender", evt.Sender).Stringer("event", evt.ID).Logger()
+				b.handleWebLogin(log.WithContext(ctx), evt)
+			}()
+		}
+		return
 	}
 	if !mentioned && !keyword {
 		// Not a command: just watch for repository links (notices too, e.g. feed bots),

@@ -29,12 +29,17 @@ const helpText = "I keep a list of game recomps, decomps and reimplementations, 
 	"- `add this repo to the list https://github.com/owner/repo` (moderators)\n" +
 	"- `remove repo https://github.com/owner/repo from the list` (moderators)\n" +
 	"- `add extra https://github.com/owner/repo` followed by a ``` code block with notes or links (moderators; `remove extra <repo>` clears it)\n" +
+	"- `web login` in the log room, for a link that signs you in to edit entries on the web page (moderators)\n" +
 	"- `stop auto-adding in this room` / `start auto-adding in this room` (moderators; `auto-adding status` shows the setting)"
 
 func (b *Bot) handleCommand(ctx context.Context, evt *event.Event, text string) {
 	log := zerolog.Ctx(ctx)
 	if releasesCommand(text) {
 		b.handleReleasesCommand(ctx, evt)
+		return
+	}
+	if webLoginCommand(text) {
+		b.handleWebLogin(ctx, evt)
 		return
 	}
 	if cmd, ok := parseExtraCommand(text); ok {

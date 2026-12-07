@@ -65,7 +65,11 @@ func main() {
 		forge.NewClient(forgeHosts(cfg), cfg.Forges.AllowPrivateNetworks), linker, arch)
 
 	if cfg.Web.IsEnabled() {
-		srv, err := web.New(st, log.With().Str("component", "web").Logger(), cfg.Web.Title)
+		opts := web.Options{PublicURL: cfg.Web.PublicURL}
+		if cfg.CanEdit() {
+			opts.Editor = b
+		}
+		srv, err := web.New(st, log.With().Str("component", "web").Logger(), cfg.Web.Title, opts)
 		if err != nil {
 			log.Fatal().Err(err).Msg("Failed to set up web server")
 		}

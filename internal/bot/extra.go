@@ -9,10 +9,12 @@ import (
 
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/event"
+
+	"github.com/ricardo-duarte-av/recomps-ai-bot/internal/store"
 )
 
 // maxExtraLen caps the extra text stored per repository.
-const maxExtraLen = 4000
+const maxExtraLen = store.MaxExtraLen
 
 // extraCmdRe matches "add extra <repo>" / "remove extra <repo>" (and a few synonyms).
 var extraCmdRe = regexp.MustCompile(`(?is)^(add|set|update|edit|remove|clear|delete)\s+extras?\b(.*)$`)

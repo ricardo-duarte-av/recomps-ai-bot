@@ -63,6 +63,48 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accen
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text);
 }
 
+.bar-end { display: flex; align-items: center; gap: 10px; }
+#account { white-space: nowrap; }
+.notice { margin: 14px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--accent-soft); }
+.notice.bad, .error { color: #b91c1c; }
+@media (prefers-color-scheme: dark) { .notice.bad, .error { color: #f87171; } }
+
+td.url .edit {
+  display: inline-block; margin-top: 6px; font: inherit; font-size: 0.8rem; padding: 2px 10px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text);
+}
+td.url .edit:hover { border-color: var(--accent); color: var(--accent); }
+
+dialog {
+  width: min(640px, calc(100vw - 24px)); max-height: calc(100vh - 24px); padding: 0;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text);
+}
+dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog form { padding: 20px 22px; display: grid; gap: 14px; }
+dialog h2 { margin: 0; font-size: 1.2rem; }
+dialog .repo { margin: -8px 0 0; color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+dialog fieldset { margin: 0; padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 8px; }
+dialog legend { padding: 0 4px; font-weight: 600; font-size: 0.9rem; }
+dialog .field { display: grid; gap: 4px; font-weight: 600; font-size: 0.9rem; }
+dialog input[type="text"], dialog select, dialog textarea {
+  width: 100%; min-width: 0; padding: 6px 8px; font: inherit; font-weight: 400; color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg);
+}
+dialog textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+dialog textarea:focus, dialog input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.game-row { display: grid; grid-template-columns: 3fr 2fr auto; gap: 6px; margin-bottom: 6px; }
+.game-row.toolkit { grid-template-columns: 1fr auto; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px 10px; font-size: 0.9rem; }
+.checks label { display: flex; align-items: center; gap: 6px; }
+dialog button, .bar-end button {
+  font: inherit; font-size: 0.88rem; padding: 5px 12px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text);
+}
+dialog button:disabled { opacity: 0.5; cursor: default; }
+dialog button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+dialog button.small { font-size: 0.82rem; padding: 3px 10px; }
+dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
+
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 /* Fixed layout: columns take shares of the window width, so the table always fits and never scrolls sideways. */
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }

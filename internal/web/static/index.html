@@ -21,9 +21,13 @@
 </header>
 
 <main class="wrap">
+  <p id="notice" class="notice" role="status" hidden></p>
   <div class="bar">
     <span id="count" aria-live="polite">Loading…</span>
-    <button id="clear" type="button" hidden>Clear filters</button>
+    <div class="bar-end">
+      <button id="clear" type="button" hidden>Clear filters</button>
+      <span id="account" hidden><span id="account-name"></span> <button id="logout" type="button">Sign out</button></span>
+    </div>
   </div>
 
   <div class="table-wrap">
@@ -57,6 +61,33 @@
     </table>
   </div>
   <p id="empty" class="empty" hidden>Nothing matches these filters.</p>
+
+  <dialog id="edit" aria-labelledby="edit-title">
+    <form id="edit-form" novalidate>
+      <h2 id="edit-title">Edit entry</h2>
+      <p id="edit-repo" class="repo"></p>
+      <label class="field">Type
+        <select id="edit-kind"></select>
+      </label>
+      <fieldset>
+        <legend id="edit-games-legend">Games</legend>
+        <div id="edit-games"></div>
+        <button type="button" id="edit-add-game" class="small">Add a game</button>
+      </fieldset>
+      <fieldset>
+        <legend>Platforms</legend>
+        <div id="edit-platforms" class="checks"></div>
+      </fieldset>
+      <label class="field">Extra info
+        <textarea id="edit-extra" rows="6" maxlength="4000" spellcheck="false"></textarea>
+      </label>
+      <p id="edit-error" class="error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" id="edit-cancel">Cancel</button>
+        <button type="submit" id="edit-save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
 
   <datalist id="dl-game"></datalist>
   <datalist id="dl-system"></datalist>

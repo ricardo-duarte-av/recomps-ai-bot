@@ -33,7 +33,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 	if err := st.SetIGDBCover(context.Background(), 1234, []byte("\xff\xd8\xff\xe0fake jpeg"), "image/jpeg"); err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(st, zerolog.Nop(), "Test <Title>")
+	s, err := New(st, zerolog.Nop(), "Test <Title>", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestAccessLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	s, err := New(st, zerolog.New(&buf).Level(zerolog.InfoLevel), "T")
+	s, err := New(st, zerolog.New(&buf).Level(zerolog.InfoLevel), "T", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestAPIMultiGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(st, zerolog.Nop(), "T")
+	s, err := New(st, zerolog.Nop(), "T", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,6 @@
-// Package web serves a read-only, filterable page listing everything in the database.
-// All assets are embedded in the binary.
+// Package web serves a filterable page listing everything in the database,
+// where moderators signed in through the bot can edit entries. All assets are
+// embedded in the binary.
 package web
 
 import (
@@ -12,6 +13,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,14 +51,34 @@ type Server struct {
 	log   zerolog.Logger
 	title string
 	index []byte
+	// editor turns on editing; nil leaves the page read-only.
+	editor Editor
+	// publicHost is the host of Options.PublicURL, also accepted as the Origin
+	// of edits behind a reverse proxy that rewrites Host.
+	publicHost string
+	// secure marks the session cookie HTTPS-only.
+	secure bool
 }
 
-func New(st *store.Store, log zerolog.Logger, title string) (*Server, error) {
+// Options configures optional features of the page.
+type Options struct {
+	// PublicURL is the page's address as people open it.
+	PublicURL string
+	// Editor turns on editing when not nil.
+	Editor Editor
+}
+
+func New(st *store.Store, log zerolog.Logger, title string, opts Options) (*Server, error) {
 	var buf bytes.Buffer
 	if err := indexTmpl.Execute(&buf, map[string]string{"Title": title}); err != nil {
 		return nil, err
 	}
-	return &Server{store: st, log: log, title: title, index: buf.Bytes()}, nil
+	s := &Server{store: st, log: log, title: title, index: buf.Bytes(), editor: opts.Editor}
+	if u, err := url.Parse(opts.PublicURL); err == nil && opts.PublicURL != "" {
+		s.publicHost = u.Host
+		s.secure = u.Scheme == "https"
+	}
+	return s, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -65,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.serveIndex)
 	mux.HandleFunc("GET /api/recomps", s.serveRecomps)
 	mux.HandleFunc("GET /covers/{id}", s.serveCover)
+	s.editRoutes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	fileServer := http.FileServerFS(static)
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
