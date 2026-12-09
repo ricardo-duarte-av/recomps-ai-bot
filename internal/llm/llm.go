@@ -211,9 +211,6 @@ func ToolkitGames(games []store.GameRef) []store.GameRef {
 	return []store.GameRef{{OriginalSystem: system}}
 }
 
-// DecompDefaultOSes are the platforms of a decomp whose README names none.
-var DecompDefaultOSes = []string{"windows", "linux", "macos"}
-
 var systemRules = "\nCanonical original systems: " + strings.Join(systems.Canonical, "; ") + "."
 
 func (c *Client) complete(ctx context.Context, system, user, schemaName string, schema map[string]any, out any) error {
@@ -334,9 +331,7 @@ func (c *Client) ExtractFromReadme(ctx context.Context, repoURL, readme string) 
 		out.Games, out.OtherGames = ToolkitGames(out.Games), nil
 	}
 	if out.Kind == store.KindDecomp && len(out.OSes) == 0 {
-		// Decomps are source code: they build on any desktop system even when the
-		// README doesn't say so (e.g. matching decomps that only rebuild the ROM).
-		out.OSes = slices.Clone(DecompDefaultOSes)
+		out.OSes = slices.Clone(store.DecompDefaultOSes)
 	}
 	return &out, nil
 }

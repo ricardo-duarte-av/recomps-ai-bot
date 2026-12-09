@@ -269,3 +269,19 @@ func TestEntryLegacyJSON(t *testing.T) {
 		t.Fatalf("round trip = %+v (%s), %v", back, b, err)
 	}
 }
+
+func TestFillDecompOSes(t *testing.T) {
+	e := Entry{Kind: KindDecomp}
+	e.FillDecompOSes()
+	if !slices.Equal(e.OSes, DecompDefaultOSes) {
+		t.Errorf("decomp got %v", e.OSes)
+	}
+	e = Entry{Kind: KindDecomp, OSes: []string{"linux"}}
+	if e.FillDecompOSes(); !slices.Equal(e.OSes, []string{"linux"}) {
+		t.Errorf("stated platforms replaced: %v", e.OSes)
+	}
+	e = Entry{Kind: KindRecomp}
+	if e.FillDecompOSes(); e.OSes != nil {
+		t.Errorf("recomp got %v", e.OSes)
+	}
+}

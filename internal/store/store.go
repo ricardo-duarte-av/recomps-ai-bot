@@ -32,6 +32,18 @@ const (
 // Kinds lists every valid kind.
 var Kinds = []string{KindRecomp, KindDecomp, KindReimpl, KindToolkit}
 
+// DecompDefaultOSes are the platforms given to a decomp whose platforms aren't
+// known: a decomp is source code that builds on any desktop system, even when
+// its README doesn't say so (e.g. a matching decomp that only rebuilds the ROM).
+var DecompDefaultOSes = []string{"windows", "linux", "macos"}
+
+// FillDecompOSes gives a decomp with no platforms the DecompDefaultOSes.
+func (e *Entry) FillDecompOSes() {
+	if e.Kind == KindDecomp && len(e.OSes) == 0 {
+		e.OSes = slices.Clone(DecompDefaultOSes)
+	}
+}
+
 // ToolkitTitle stands in for the game title of toolkits in Games.
 const ToolkitTitle = "(toolkit)"
 

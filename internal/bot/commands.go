@@ -226,6 +226,9 @@ func (b *Bot) handleAdd(ctx context.Context, evt *event.Event, text string, inte
 	if entry.Kind == store.KindToolkit {
 		entry.Games = llm.ToolkitGames(entry.Games) // toolkits aren't tied to games
 	}
+	// The moderator may have called it a decomp when the README didn't, or the
+	// README couldn't be read: a decomp needs no platforms.
+	entry.FillDecompOSes()
 
 	if missing := missingInfo(entry); len(missing) > 0 {
 		markFailed(ctx)

@@ -102,13 +102,15 @@ func (c *Client) FetchReadme(ctx context.Context, r Repo) (string, error) {
 	}
 	strategies = append(strategies, c.rawGuess, c.webPage)
 
-	var errs []error
+	var errs, skips []error
 	for _, s := range strategies {
 		text, err := s(ctx, r, token)
 		if err == nil && strings.TrimSpace(text) != "" {
 			return truncate(text, MaxReadmeBytes), nil
 		}
-		if err != nil && !errors.Is(err, errSkip) {
+		if errors.Is(err, errSkip) {
+			skips = append(skips, err)
+		} else if err != nil {
 			errs = append(errs, err)
 		}
 		if ctx.Err() != nil {
@@ -117,6 +119,10 @@ func (c *Client) FetchReadme(ctx context.Context, r Repo) (string, error) {
 	}
 	if len(errs) > 0 {
 		return "", errs[0]
+	}
+	if len(skips) > 0 {
+		// Say why the first (most specific) strategy gave up, e.g. a 404.
+		return "", fmt.Errorf("couldn't find a README for %s (%v)", r.WebURL(), skips[0])
 	}
 	return "", fmt.Errorf("couldn't find a README for %s", r.WebURL())
 }
@@ -143,7 +149,17 @@ func truncate(s string, n int) string {
 	return s[:n]
 }
 
+// retryDelay is how long get waits before retrying a transient failure.
+var retryDelay = 2 * time.Second
+
+// transient reports whether an HTTP status is worth retrying: rate limiting
+// and server errors, as opposed to a missing or private repository.
+func transient(status int) bool {
+	return status == http.StatusTooManyRequests || status >= 500
+}
+
 // get performs a GET and returns the body (up to limit bytes) and content type.
+// A rate limit or server error is retried once, then reported as an error;
 // 404/401/403 and similar are reported as errSkip.
 func (c *Client) get(ctx context.Context, u string, headers map[string]string, limit int64) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -155,10 +171,23 @@ func (c *Client) get(ctx context.Context, u string, headers map[string]string, l
 		req.Header.Set(k, v)
 	}
 	resp, err := c.http.Do(req)
+	if err == nil && transient(resp.StatusCode) {
+		// A busy or briefly failing server (e.g. GitHub's 502s): try once more.
+		resp.Body.Close()
+		select {
+		case <-ctx.Done():
+			return nil, "", ctx.Err()
+		case <-time.After(retryDelay):
+		}
+		resp, err = c.http.Do(req)
+	}
 	if err != nil {
 		return nil, "", err
 	}
 	defer resp.Body.Close()
+	if transient(resp.StatusCode) {
+		return nil, "", fmt.Errorf("%s returned %s", u, resp.Status)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("%w: %s returned %s", errSkip, u, resp.Status)
 	}
@@ -345,9 +374,8 @@ func (c *Client) rawGuess(ctx context.Context, r Repo, _ string) (string, error)
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			var netErr net.Error
-			if errors.As(err, &netErr) || strings.Contains(err.Error(), "non-public address") {
-				return "", err // host unreachable; don't hammer it with every guess
+			if !errors.Is(err, errSkip) {
+				return "", err // unreachable or failing host; don't hammer it with every guess
 			}
 			continue
 		}
