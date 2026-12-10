@@ -28,7 +28,8 @@ func classifyReaction(key string) (confirm, cancel bool) {
 
 func (b *Bot) onReaction(ctx context.Context, evt *event.Event) {
 	// Reactions are not filtered by timestamp: a moderator may confirm while the bot was offline.
-	if evt.Sender == b.userID || b.ignored[evt.Sender] || !b.commandRoom(evt.RoomID) {
+	// The log room has prompts too: suggested fork parents.
+	if evt.Sender == b.userID || b.ignored[evt.Sender] || (!b.commandRoom(evt.RoomID) && (b.logRoom == "" || evt.RoomID != b.logRoom)) {
 		return
 	}
 	rel := evt.Content.AsReaction().RelatesTo
@@ -133,6 +134,11 @@ func (b *Bot) handleReaction(ctx context.Context, evt *event.Event, promptID id.
 		if existing == nil && err == nil {
 			b.announce(ctx, e, creditBy(b.userDisplayName(ctx, evt.RoomID, evt.Sender), evt.Sender)+forkCredit(b.noteFork(ctx, e)))
 			b.suggestOtherGames(ctx, e)
+			// The fork it was suggested for may be named in any room's prompt.
+			b.noteForkChild(ctx, e)
+			for _, o := range others {
+				b.noteForkChild(ctx, o.Entry)
+			}
 		}
 		b.igdb.Kick() // link the game on the web page
 	case "remove":
@@ -270,9 +276,12 @@ func (b *Bot) expireDetected(ctx context.Context) {
 			b.log.Warn().Err(err).Str("repo", p.Entry.RepoURL).Msg("Failed to cache detected repo")
 		}
 		b.log.Info().Str("repo", p.Entry.RepoURL).Str("room", p.RoomID).Msg("Nobody answered the detection prompt")
-		b.reply(ctx, &event.Event{ID: id.EventID(p.EventID), RoomID: id.RoomID(p.RoomID), Sender: b.userID},
-			fmt.Sprintf("Nobody answered within %s, so I'm dropping this. I'll ask again the next time %s is posted.",
-				formatHours(store.DetectedPendingTTL), p.Entry.RepoURL))
+		msg := fmt.Sprintf("Nobody answered within %s, so I'm dropping this. I'll ask again the next time %s is posted.",
+			formatHours(store.DetectedPendingTTL), p.Entry.RepoURL)
+		if p.Entry.ForkedBy != "" && id.RoomID(p.RoomID) == b.logRoom {
+			msg = fmt.Sprintf("Nobody answered within %s, so I'm dropping this.", formatHours(store.DetectedPendingTTL))
+		}
+		b.reply(ctx, &event.Event{ID: id.EventID(p.EventID), RoomID: id.RoomID(p.RoomID), Sender: b.userID}, msg)
 		b.setPinned(ctx, id.RoomID(p.RoomID), id.EventID(p.EventID), false)
 	}
 }

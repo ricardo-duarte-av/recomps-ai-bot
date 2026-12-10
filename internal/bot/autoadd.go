@@ -91,6 +91,7 @@ func (b *Bot) autoAdd(ctx context.Context, evt *event.Event, e store.Entry) (boo
 		log.Err(err).Msg("Failed to take the repo's prompts in other rooms")
 	}
 	for _, o := range others {
+		b.noteForkChild(ctx, o.Entry)
 		room, prompt := id.RoomID(o.RoomID), id.EventID(o.EventID)
 		if !b.closePrompt(ctx, room, prompt, outcomeAutoAddedElsewhere) {
 			b.reply(ctx, &event.Event{ID: prompt, RoomID: room, Sender: b.userID},
@@ -100,6 +101,7 @@ func (b *Bot) autoAdd(ctx context.Context, evt *event.Event, e store.Entry) (boo
 	b.logAdd(ctx, e, evt.RoomID, addLog{By: evt.Sender.String()})
 	b.announce(ctx, e, "auto-added"+forkCredit(b.noteFork(ctx, e)))
 	b.suggestOtherGames(ctx, e)
+	b.noteForkChild(ctx, e)
 	b.igdb.Kick() // link the game on the web page
 	return true, nil
 }

@@ -340,11 +340,21 @@ func (b *Bot) handleRemove(ctx context.Context, evt *event.Event, text string, i
 
 // prompt posts a confirmation message, seeds the OK/Cancel reactions and records the pending action.
 func (b *Bot) prompt(ctx context.Context, evt *event.Event, action string, entry store.Entry, msg string, mentions *event.Mentions) {
-	log := zerolog.Ctx(ctx)
 	promptID := b.send(ctx, evt, msg, mentions)
 	if promptID == "" {
 		return
 	}
+	if err := b.promptSent(ctx, evt.RoomID, promptID, evt.Sender, action, entry); err != nil {
+		markFailed(ctx)
+		b.reply(ctx, evt, "Database error, sorry.")
+	}
+}
+
+// promptSent makes promptID, already sent in room, an OK/Cancel prompt for action
+// on entry requested by requestedBy: it saves the pending action, seeds the
+// reactions and pins link-detection prompts.
+func (b *Bot) promptSent(ctx context.Context, room id.RoomID, promptID id.EventID, requestedBy id.UserID, action string, entry store.Entry) error {
+	log := zerolog.Ctx(ctx)
 	// A moderator may answer (here, or in another room asking about the same repo)
 	// while the reactions and pin below are still being sent. Registered before the
 	// pending action is saved, so closePrompt can wait for them instead of racing:
@@ -356,24 +366,23 @@ func (b *Bot) prompt(ctx context.Context, evt *event.Event, action string, entry
 		b.promptSetup.Delete(promptID)
 	}()
 	err := b.store.SavePending(ctx, store.Pending{
-		EventID: promptID.String(), RoomID: evt.RoomID.String(), Action: action,
-		Entry: entry, RequestedBy: evt.Sender.String(),
+		EventID: promptID.String(), RoomID: room.String(), Action: action,
+		Entry: entry, RequestedBy: requestedBy.String(),
 	})
 	if err != nil {
 		log.Err(err).Msg("Failed to save pending action")
-		markFailed(ctx)
-		b.reply(ctx, evt, "Database error, sorry.")
-		return
+		return err
 	}
 	for _, key := range []string{reactOK, reactCancel} {
-		if _, err := b.client.SendReaction(ctx, evt.RoomID, promptID, key); err != nil {
+		if _, err := b.client.SendReaction(ctx, room, promptID, key); err != nil {
 			log.Warn().Err(err).Str("key", key).Msg("Failed to add reaction")
 		}
 	}
 	// Pinning open link-detection prompts makes them easy to find from the room's pinned events.
 	if action == "add" && entry.Detected {
-		b.setPinned(ctx, evt.RoomID, promptID, true)
+		b.setPinned(ctx, room, promptID, true)
 	}
+	return nil
 }
 
 // addsSomethingNew reports whether an add request states details that differ from

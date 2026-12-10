@@ -168,6 +168,10 @@ type Entry struct {
 	// carried from classification to the add (in prompts and the detection
 	// cache) so they can be suggested once it's in. Never stored in the list.
 	OtherGames []GameRef `json:"other_games,omitempty"`
+	// ForkedBy is a listed repository forked from this one, carried in the prompt
+	// suggesting this one so that its extra info can name this one as its fork
+	// parent once this is added. Never stored in the list.
+	ForkedBy string `json:"forked_by,omitempty"`
 }
 
 // UnmarshalJSON also reads payloads saved before entries had several games,

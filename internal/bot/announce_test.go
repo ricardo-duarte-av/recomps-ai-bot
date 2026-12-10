@@ -58,3 +58,14 @@ func TestWithForkLine(t *testing.T) {
 		}
 	}
 }
+
+func TestForkParentPrompt(t *testing.T) {
+	parent := store.Entry{RepoURL: "https://github.com/original/repo", Games: []store.GameRef{{Game: "Body Harvest", OriginalSystem: "Nintendo 64"}},
+		Kind: store.KindRecomp, OSes: []string{"windows"}}
+	got := forkParentPrompt("https://github.com/lunarlaurus/adams-ant-farm-recomp", parent, suggestionWhat(parent, nil))
+	want := "**adams-ant-farm-recomp** ( https://github.com/lunarlaurus/adams-ant-farm-recomp ), just added to the DB, was forked from https://github.com/original/repo , which isn't in the DB: a recomp, **Body Harvest** from Nintendo 64, for Windows. Would you like to add it to the DB?\n\n" +
+		"A moderator can react with **" + reactOK + "** to add it or **" + reactCancel + "** to dismiss it. If nobody answers within 6 hours, I'll drop it."
+	if got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
