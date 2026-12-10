@@ -33,3 +33,28 @@ func TestAnnouncement(t *testing.T) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
+
+func TestForkCredit(t *testing.T) {
+	e := store.Entry{RepoURL: "https://github.com/lunarlaurus/adams-ant-farm-recomp", Games: []store.GameRef{{Game: "Body Harvest", OriginalSystem: "Nintendo 64"}},
+		Kind: store.KindRecomp, OSes: []string{"windows", "linux"}}
+	got := announcement(e, nil, "auto-added"+forkCredit("https://github.com/original/repo"))
+	want := "New recompilation added to the DB: **adams-ant-farm-recomp**, a recompilation of Body Harvest from Nintendo 64 for Windows and Linux - https://github.com/lunarlaurus/adams-ant-farm-recomp , auto-added, forked from https://github.com/original/repo"
+	if got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if forkCredit("") != "" {
+		t.Error("no parent, no credit")
+	}
+}
+
+func TestWithForkLine(t *testing.T) {
+	for _, c := range []struct{ extra, want string }{
+		{"", "Forked from https://github.com/o/r"},
+		{"File1: https://example.org/f", "Forked from https://github.com/o/r\nFile1: https://example.org/f"},
+		{"Forked from https://github.com/x/y", "Forked from https://github.com/x/y"},
+	} {
+		if got, _ := withForkLine(c.extra, "https://github.com/o/r"); got != c.want {
+			t.Errorf("withForkLine(%q) = %q, want %q", c.extra, got, c.want)
+		}
+	}
+}
