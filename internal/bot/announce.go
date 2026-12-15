@@ -51,7 +51,7 @@ func announcement(e store.Entry, links igdbURLs, credit string) string {
 	platforms := oses.JoinDisplay(sortOSes(e.OSes))
 	var what string
 	if e.Kind == store.KindToolkit {
-		what = fmt.Sprintf("a toolkit for %s games, running on %s", links.linkedSystem(e.Primary().OriginalSystem), platforms)
+		what = fmt.Sprintf("a toolkit for %s games, running on %s", toolkitSystems(e, links.linkedSystem), platforms)
 	} else {
 		games := gamesFrom(e.Games, " from ", func(g store.GameRef) string { return mdLink(g.Game, links.game(g)) }, links.linkedSystem)
 		what = fmt.Sprintf("a %s of %s for %s", kind, games, platforms)

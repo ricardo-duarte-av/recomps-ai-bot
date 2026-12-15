@@ -103,6 +103,14 @@ func TestResolveGames(t *testing.T) {
 	if got := resolveGames(nil, []store.GameRef{{OriginalSystem: "Nintendo 64"}}); len(missingInfo(store.Entry{Games: got, Kind: "recomp", OSes: []string{"linux"}})) != 1 {
 		t.Errorf("a system alone still needs the game: %+v", got)
 	}
+	toolkit := []store.GameRef{{OriginalSystem: "Game Boy"}}
+	several := []store.GameRef{{OriginalSystem: "Game Boy"}, {OriginalSystem: "NES"}, {OriginalSystem: "Sega Genesis"}}
+	if got := resolveGames(toolkit, several); len(got) != 3 || got[1].OriginalSystem != "Nintendo Entertainment System" {
+		t.Errorf("several systems for a toolkit are all kept: %+v", got)
+	}
+	if !addsSomethingNew(&store.Entry{Games: toolkit, Kind: store.KindToolkit}, &llm.Intent{Games: several}) {
+		t.Error("more systems for a toolkit are new")
+	}
 
 	existing := &russianDoom
 	if addsSomethingNew(existing, &llm.Intent{Games: []store.GameRef{{Game: "hexen"}, {Game: "Doom"}, {Game: "Heretic"}}}) {

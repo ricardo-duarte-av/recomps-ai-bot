@@ -35,7 +35,7 @@ func TestFillSystems(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("fillSystems = %+v, want %+v", got, want)
 	}
-	if got := ToolkitGames([]store.GameRef{{Game: "x", OriginalSystem: "Nintendo 64"}, {OriginalSystem: "Xbox"}}); !slices.Equal(got, []store.GameRef{{OriginalSystem: "Nintendo 64"}}) {
+	if got := ToolkitGames([]store.GameRef{{Game: "x", OriginalSystem: "Nintendo 64"}, {OriginalSystem: "Xbox"}, {OriginalSystem: "N64"}}); !slices.Equal(got, []store.GameRef{{OriginalSystem: "Nintendo 64"}, {OriginalSystem: "Xbox"}}) {
 		t.Errorf("ToolkitGames = %+v", got)
 	}
 	in := &Intent{Games: []store.GameRef{{OriginalSystem: "PlayStation 2"}}}

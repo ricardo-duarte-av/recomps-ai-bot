@@ -126,10 +126,20 @@ func matchingTitles(entries []store.Entry, terms []string) []string {
 	return out
 }
 
+// toolkitSystems names a toolkit's systems, e.g. "NES, SNES and Genesis",
+// each rendered by system.
+func toolkitSystems(e store.Entry, system func(string) string) string {
+	names := e.Systems()
+	for i, s := range names {
+		names[i] = system(s)
+	}
+	return joinAnd(names)
+}
+
 // entryName names an entry briefly: its titles, or "System toolkit".
 func entryName(e store.Entry) string {
 	if e.Kind == store.KindToolkit {
-		return e.Primary().OriginalSystem + " toolkit"
+		return toolkitSystems(e, plainText) + " toolkit"
 	}
 	return strings.Join(e.Titles(), ", ")
 }
@@ -137,7 +147,7 @@ func entryName(e store.Entry) string {
 // resolveGames applies the games a moderator stated to base (what the README or
 // the list says). Named titles replace base's games, taking base's original
 // system when the moderator named none; a system alone moves every game of
-// base to it.
+// base to it, and systems alone given for a toolkit replace its systems.
 func resolveGames(base, stated []store.GameRef) []store.GameRef {
 	titles := store.Entry{Games: stated}.Titles()
 	system := ""
@@ -163,8 +173,15 @@ func resolveGames(base, stated []store.GameRef) []store.GameRef {
 	if system == "" {
 		return base
 	}
-	if len(base) == 0 {
-		return []store.GameRef{{OriginalSystem: system}}
+	// Systems alone for a toolkit (or nothing known yet): every system named.
+	if len(store.Entry{Games: base}.Titles()) == 0 {
+		var out []store.GameRef
+		for _, g := range stated {
+			if g.OriginalSystem != "" {
+				out = append(out, store.GameRef{OriginalSystem: g.OriginalSystem})
+			}
+		}
+		return store.NormalizeGames(out)
 	}
 	out := slices.Clone(base)
 	for i := range out {

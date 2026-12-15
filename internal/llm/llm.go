@@ -155,7 +155,7 @@ Extract only what the user explicitly states; use "", [] or false for anything n
 - games: the original games the user names, one item per game, each with:
   - game: the original game's title, spelled out in full when the user uses a well-known abbreviation (e.g. "OoT" => "The Legend of Zelda: Ocarina of Time", "SM64" => "Super Mario 64"); "" when only a system is named.
   - original_system: the console/platform the game originally ran on, if stated (e.g. "Nintendo 64", "Game Boy Advance", "PlayStation 2"), using the matching name from the canonical original systems below when one fits.
-  A repository can port several games: "a Doom, Heretic and Hexen recomp from MS-DOS" => three items, each with original_system "MS-DOS" (a system stated once applies to every game). Never put several games in one item. "N64 recomps" => one item with game "" and original_system "Nintendo 64". [] if neither is stated.
+  A repository can port several games: "a Doom, Heretic and Hexen recomp from MS-DOS" => three items, each with original_system "MS-DOS" (a system stated once applies to every game). Never put several games in one item. "N64 recomps" => one item with game "" and original_system "Nintendo 64". Several systems named without games ("a toolkit for Game Boy, NES and Genesis") => one item per system, each with game "". [] if neither is stated.
 - kind: "recomp", "decomp" or "reimpl" (reimplementation) if stated; "toolkit" if the user asks about or adds tools for making recomps/decomps rather than games (recompilers, toolkits, frameworks, runtimes, e.g. "which N64 recompilers are there?", "tools to recompile PS3 games"); otherwise "".
 - oses: target platforms (operating systems or consoles) the user mentions (for add: platforms the port runs on; for query/remove: platforms the user wants to play on).
 Distinguish the original system (where the game came FROM) from target platforms (where the port RUNS): "a SNES recomp for 3DS" => original_system "Super Nintendo Entertainment System", oses ["3ds"].
@@ -172,9 +172,9 @@ For add/remove, leave titles and systems empty, list_all and count false and gro
 const readmePrompt = `You read the README (or, if no README was found, the web page) of a git repository that is a recompilation ("recomp", static recompilation / port of a game binary), a decompilation ("decomp", matching or non-matching source reconstruction) or a reimplementation ("reimpl", new code rebuilt from reverse-engineered behaviour and formats) of a video game, or a toolkit used to make them ("toolkit").
 The text may start with the repository's short description from its git host ("Repository description: ..."). Use it together with the README; when the README is terse or only uses internal names (ROM header titles like "DRACULA AGB1", code names), the description usually names the game properly.
 Extract:
-- games: the original games the repository ports, one item per game. Most repositories port one game; some port several games that share an engine or codebase (e.g. a source port of Doom, Heretic and Hexen => three items). Never join several titles in one item with "&", "and", "/" or commas. A compilation that was released as one product (e.g. "Super Mario All-Stars") is one game. For a toolkit, one item with game "". Each item has:
+- games: the original games the repository ports, one item per game. Most repositories port one game; some port several games that share an engine or codebase (e.g. a source port of Doom, Heretic and Hexen => three items). Never join several titles in one item with "&", "and", "/" or commas. A compilation that was released as one product (e.g. "Super Mario All-Stars") is one game. For a toolkit, one item per console whose games it works on, each with game "" (a toolkit for NES, SNES and Genesis games => three items). Each item has:
   - game: the full official title of the original game (e.g. "Pokémon Emerald", "The Legend of Zelda: Majora's Mask"), never an internal ROM/header name or code name. "" for a toolkit.
-  - original_system: the original console/platform (e.g. "Game Boy Advance", "Nintendo 64", "Xbox 360"); for a toolkit, the console whose games it works on. Use the matching name from the canonical original systems below, copied exactly; only if none fits, use the full common name. Nintendo Switch 2 (including "Nintendo Switch 2 Edition" releases) is "Nintendo Switch 2", not "Nintendo Switch".
+  - original_system: the original console/platform (e.g. "Game Boy Advance", "Nintendo 64", "Xbox 360"); for a toolkit, a console whose games it works on. Use the matching name from the canonical original systems below, copied exactly; only if none fits, use the full common name. Nintendo Switch 2 (including "Nintendo Switch 2 Edition" releases) is "Nintendo Switch 2", not "Nintendo Switch".
 - kind: "recomp" if it is a recompilation/port produced by recompiling the original binary, "decomp" if it is a decompilation project, "reimpl" if it is a reimplementation: the game rebuilt as new code from reverse-engineered behaviour and file formats, without decompiling or recompiling the original binary (e.g. OpenMW, OpenRCT2); "toolkit" if it is not a port of one game but a static recompiler, decompilation tooling or runtime for making recomps/decomps of many games of one console (e.g. N64Recomp, ps3recomp, PS2Recomp, decomp-toolkit).
 - oses: platforms (operating systems or consoles/handhelds) on which the resulting game (for a toolkit: the toolkit itself) runs natively, as stated by the README (supported platforms, release downloads, build instructions). For a decomp that only rebuilds the original ROM/executable (a matching decomp, no native port), list the operating systems its build instructions support (e.g. Linux, macOS, Windows/WSL); if they don't say, return [] and the bot will assume all desktop systems.
 If the README does not say, use "" or [].
@@ -201,14 +201,14 @@ func otherGames(games, others []store.GameRef) []store.GameRef {
 	return slices.DeleteFunc(out, func(g store.GameRef) bool { return known.HasGame(g.Game, g.OriginalSystem) })
 }
 
-// ToolkitGames reduces games to a toolkit's single GameRef: no title, and the
-// first original system named.
+// ToolkitGames reduces games to a toolkit's GameRefs: no title, one per
+// original system named, in order.
 func ToolkitGames(games []store.GameRef) []store.GameRef {
-	system := (&Intent{Games: games}).System()
-	if system == "" {
-		return nil
+	var out []store.GameRef
+	for _, s := range (store.Entry{Games: store.NormalizeGames(games)}).Systems() {
+		out = append(out, store.GameRef{OriginalSystem: s})
 	}
-	return []store.GameRef{{OriginalSystem: system}}
+	return out
 }
 
 var systemRules = "\nCanonical original systems: " + strings.Join(systems.Canonical, "; ") + "."

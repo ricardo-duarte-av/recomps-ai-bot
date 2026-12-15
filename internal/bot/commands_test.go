@@ -100,6 +100,10 @@ func TestDescribe(t *testing.T) {
 	if got, want := describe(tk), "toolkit for **PlayStation 3** games, running on Windows and Linux"; got != want {
 		t.Errorf("describe(toolkit) = %q, want %q", got, want)
 	}
+	tk.Games = append(tk.Games, store.GameRef{OriginalSystem: "Xbox 360"}, store.GameRef{OriginalSystem: "Wii"})
+	if got, want := describe(tk), "toolkit for **PlayStation 3, Xbox 360 and Wii** games, running on Windows and Linux"; got != want {
+		t.Errorf("describe(multi-system toolkit) = %q, want %q", got, want)
+	}
 	g := store.Entry{Games: []store.GameRef{{Game: "Halo", OriginalSystem: "Xbox"}}, Kind: "recomp", OSes: []string{"linux"}}
 	if got, want := describe(g), "recomp of **Halo** from Xbox, for Linux"; got != want {
 		t.Errorf("describe(game) = %q, want %q", got, want)

@@ -225,7 +225,7 @@ func (b *Bot) suggest(ctx context.Context, evt *event.Event, entry store.Entry) 
 // Windows", with the games and systems linked to IGDB when known.
 func suggestionWhat(e store.Entry, links igdbURLs) string {
 	if e.Kind == store.KindToolkit {
-		return fmt.Sprintf("for **%s** games, running on %s", links.linkedSystem(e.Primary().OriginalSystem), oses.JoinDisplay(e.OSes))
+		return fmt.Sprintf("for **%s** games, running on %s", toolkitSystems(e, links.linkedSystem), oses.JoinDisplay(e.OSes))
 	}
 	return fmt.Sprintf("%s, for %s", gamesFrom(e.Games, " from ", links.bold, links.linkedSystem), oses.JoinDisplay(e.OSes))
 }

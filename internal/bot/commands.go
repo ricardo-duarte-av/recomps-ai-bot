@@ -659,7 +659,11 @@ func formatEntries(entries []store.Entry, f gameFilter) string {
 // about, or "**System** toolkits".
 func headings(e store.Entry, f gameFilter) []string {
 	if e.Kind == store.KindToolkit {
-		return []string{fmt.Sprintf("**%s** toolkits", e.Primary().OriginalSystem)}
+		var out []string
+		for _, g := range f.games(e) {
+			out = append(out, fmt.Sprintf("**%s** toolkits", g.OriginalSystem))
+		}
+		return out
 	}
 	var out []string
 	for _, g := range f.games(e) {
@@ -677,7 +681,7 @@ func describe(e store.Entry) string { return describeLinked(e, nil) }
 func describeLinked(e store.Entry, links igdbURLs) string {
 	platforms := oses.JoinDisplay(sortOSes(e.OSes))
 	if e.Kind == store.KindToolkit {
-		return fmt.Sprintf("toolkit for **%s** games, running on %s", links.linkedSystem(e.Primary().OriginalSystem), platforms)
+		return fmt.Sprintf("toolkit for **%s** games, running on %s", toolkitSystems(e, links.linkedSystem), platforms)
 	}
 	return fmt.Sprintf("%s of %s, for %s", e.Kind, gamesFrom(e.Games, " from ", links.bold, links.linkedSystem), platforms)
 }
@@ -686,7 +690,7 @@ func describeLinked(e store.Entry, links igdbURLs) string {
 // **A** and **B** on System" or "the **System** toolkit".
 func subject(e store.Entry) string {
 	if e.Kind == store.KindToolkit {
-		return fmt.Sprintf("the **%s** toolkit", e.Primary().OriginalSystem)
+		return fmt.Sprintf("the **%s** toolkit", toolkitSystems(e, plainText))
 	}
 	what := "game "
 	if len(e.Games) > 1 {
