@@ -42,11 +42,14 @@ func (b *Bot) onReaction(ctx context.Context, evt *event.Event) {
 		defer cancelCtx()
 		log := b.log.With().Stringer("room", evt.RoomID).Stringer("sender", evt.Sender).Stringer("prompt", rel.EventID).Logger()
 		ctx = log.WithContext(ctx)
-		b.handleReaction(ctx, evt, rel.EventID, confirm)
+		b.handleAnswer(ctx, evt, rel.EventID, confirm, evt.ID)
 	}()
 }
 
-func (b *Bot) handleReaction(ctx context.Context, evt *event.Event, promptID id.EventID, confirm bool) {
+// handleAnswer applies or cancels the pending action of promptID, answered by evt:
+// an OK/Cancel reaction (reaction is its ID, redacted when the prompt closes) or
+// button press (reaction is empty).
+func (b *Bot) handleAnswer(ctx context.Context, evt *event.Event, promptID id.EventID, confirm bool, reaction id.EventID) {
 	log := zerolog.Ctx(ctx)
 	ok, err := b.store.HasPending(ctx, promptID.String())
 	if err != nil {
@@ -56,7 +59,7 @@ func (b *Bot) handleReaction(ctx context.Context, evt *event.Event, promptID id.
 		return
 	}
 	if !b.isModerator(ctx, evt.RoomID, evt.Sender) {
-		log.Debug().Msg("Ignoring confirmation reaction from non-moderator")
+		log.Debug().Msg("Ignoring confirmation from non-moderator")
 		return
 	}
 	// TakePending is atomic, so two moderators reacting at once can't both apply it.
@@ -85,7 +88,11 @@ func (b *Bot) handleReaction(ctx context.Context, evt *event.Event, promptID id.
 	// long and cryptic). The message is only sent where that reaction can't be.
 	closeAll := func(verb, msg, othersMsg string) {
 		label := fmt.Sprintf("%s by %s", verb, shortName(b.userDisplayName(ctx, evt.RoomID, evt.Sender)))
-		if !b.closePrompt(ctx, evt.RoomID, promptID, label, evt.ID) {
+		var extra []id.EventID
+		if reaction != "" {
+			extra = append(extra, reaction)
+		}
+		if !b.closePrompt(ctx, evt.RoomID, promptID, label, extra...) {
 			b.reply(ctx, target, msg)
 		}
 		for _, o := range others {
@@ -173,8 +180,8 @@ func (b *Bot) handleReaction(ctx context.Context, evt *event.Event, promptID id.
 var closePromptRecheck = 3 * time.Second
 
 // closePrompt redacts every reaction on an answered prompt (the bot's own OK/Cancel
-// and everyone's votes) and reacts with label instead, so the prompt shows its outcome
-// and can't be mistaken for still open. It reports whether the label reaction was sent.
+// and everyone's votes), edits its buttons away and reacts with label instead, so the
+// prompt shows its outcome and can't be mistaken for still open. It reports whether the label reaction was sent.
 // Needs the bot to be allowed to redact others' events. All annotations are redacted,
 // not just OK/Cancel ones: in encrypted rooms the reaction key isn't readable without
 // decrypting each event.
@@ -193,6 +200,7 @@ func (b *Bot) closePrompt(ctx context.Context, roomID id.RoomID, promptID id.Eve
 		}
 	}
 	b.setPinned(ctx, roomID, promptID, false)
+	b.removeButtons(ctx, roomID, promptID)
 	redacted := map[id.EventID]bool{}
 	redact := func(ids ...id.EventID) {
 		for _, r := range ids {
@@ -283,6 +291,7 @@ func (b *Bot) expireDetected(ctx context.Context) {
 		}
 		b.reply(ctx, &event.Event{ID: id.EventID(p.EventID), RoomID: id.RoomID(p.RoomID), Sender: b.userID}, msg)
 		b.setPinned(ctx, id.RoomID(p.RoomID), id.EventID(p.EventID), false)
+		b.removeButtons(ctx, id.RoomID(p.RoomID), id.EventID(p.EventID))
 	}
 }
 

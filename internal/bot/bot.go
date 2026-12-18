@@ -150,6 +150,7 @@ func (b *Bot) Run(ctx context.Context) error {
 	syncer := client.Syncer.(*mautrix.DefaultSyncer)
 	syncer.OnEventType(event.EventMessage, b.onMessage)
 	syncer.OnEventType(event.EventReaction, b.onReaction)
+	syncer.OnEventType(eventCommandInvocation, b.onButtonPress)
 	syncer.OnEventType(event.StateMember, b.onMember)
 
 	go b.purgeLoop(ctx)
@@ -208,6 +209,12 @@ func (b *Bot) commandRoom(room id.RoomID) bool {
 }
 
 func (b *Bot) onMessage(ctx context.Context, evt *event.Event) {
+	// A button pressed in a client that sends visible invocations: a message
+	// mentioning the bot, with text like `Clicked "OK"` that isn't a request.
+	if isButtonPress(evt) {
+		b.onButtonPress(ctx, evt)
+		return
+	}
 	// The log room takes one command: "web login", for a web page sign-in link.
 	logOnly := !b.commandRoom(evt.RoomID) && b.logRoom != "" && evt.RoomID == b.logRoom
 	if evt.Sender == b.userID || b.ignored[evt.Sender] || (!b.commandRoom(evt.RoomID) && !logOnly) {
@@ -259,6 +266,18 @@ func (b *Bot) onMessage(ctx context.Context, evt *event.Event) {
 		if b.cfg.Detect.IsEnabled() && b.rooms[evt.RoomID] {
 			b.detectLinks(evt, content.Body)
 		}
+		return
+	}
+	if hasPlaceholder(text) {
+		// The example add request from a help request, pasted without filling in
+		// its [placeholders]: ignored, with ❓ to say so.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if _, err := b.client.SendReaction(ctx, evt.RoomID, evt.ID, reactNotRequest); err != nil {
+				b.log.Warn().Err(err).Msg("Failed to react to an unfilled add request")
+			}
+		}()
 		return
 	}
 	if text == "" {
@@ -386,6 +405,11 @@ func (b *Bot) reply(ctx context.Context, evt *event.Event, markdown string) id.E
 // send is reply with explicit pings: mentions (may be nil) is merged into the
 // message's m.mentions, which is what decides who gets notified.
 func (b *Bot) send(ctx context.Context, evt *event.Event, markdown string, mentions *event.Mentions) id.EventID {
+	return b.sendButtons(ctx, evt, markdown, mentions, nil)
+}
+
+// sendButtons is send with MSC4604 buttons under the message.
+func (b *Bot) sendButtons(ctx context.Context, evt *event.Event, markdown string, mentions *event.Mentions, buttons []button) id.EventID {
 	content := format.RenderMarkdown(markdown, true, false)
 	if mentions != nil {
 		if content.Mentions == nil {
@@ -399,7 +423,7 @@ func (b *Bot) send(ctx context.Context, evt *event.Event, markdown string, menti
 			}
 		}
 	}
-	return b.sendContent(ctx, evt, &content)
+	return b.sendContent(ctx, evt, &content, buttons...)
 }
 
 // replyNoPings is reply for text the bot didn't write itself (model answers): an
@@ -410,11 +434,11 @@ func (b *Bot) replyNoPings(ctx context.Context, evt *event.Event, markdown strin
 	return b.sendContent(ctx, evt, &content)
 }
 
-func (b *Bot) sendContent(ctx context.Context, evt *event.Event, content *event.MessageEventContent) id.EventID {
+func (b *Bot) sendContent(ctx context.Context, evt *event.Event, content *event.MessageEventContent, buttons ...button) id.EventID {
 	if b.cfg.Matrix.ShouldReply() {
 		content.SetReply(evt)
 	}
-	resp, err := b.client.SendMessageEvent(ctx, evt.RoomID, event.EventMessage, content)
+	resp, err := b.client.SendMessageEvent(ctx, evt.RoomID, event.EventMessage, withButtons(content, buttons))
 	if err != nil {
 		markFailed(ctx)
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to send reply")

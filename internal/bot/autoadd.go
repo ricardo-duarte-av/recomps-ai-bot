@@ -125,8 +125,9 @@ func (b *Bot) autoAddedElsewhere(url string, room id.RoomID) bool {
 // the message the repo was posted in; without one, it's a reply to that message.
 func (b *Bot) requestHelp(ctx context.Context, evt *event.Event, url string, missing []string) {
 	text := missingInfoText(url, missing, nil)
+	buttons := []button{b.addTemplateButton(url)}
 	if b.announceRoom == "" {
-		b.reply(ctx, evt, text)
+		b.sendButtons(ctx, evt, text, nil, buttons)
 		return
 	}
 	link := evt.RoomID.EventURI(evt.ID).MatrixToURL()
@@ -141,9 +142,9 @@ func (b *Bot) requestHelp(ctx context.Context, evt *event.Event, url string, mis
 	} else {
 		content.Mentions = &event.Mentions{}
 	}
-	if _, err := b.client.SendMessageEvent(ctx, b.announceRoom, event.EventMessage, &content); err != nil {
+	if _, err := b.client.SendMessageEvent(ctx, b.announceRoom, event.EventMessage, withButtons(&content, buttons)); err != nil {
 		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to ask for help in the announcements room; replying instead")
-		b.reply(ctx, evt, text)
+		b.sendButtons(ctx, evt, text, nil, buttons)
 	}
 }
 

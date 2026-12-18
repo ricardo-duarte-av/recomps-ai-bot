@@ -160,7 +160,7 @@ func TestMissingInfoText(t *testing.T) {
 	url := "https://github.com/nikitaluger/castlevaniacotmdecomp"
 	missing := missingInfo(store.Entry{RepoURL: url, Games: []store.GameRef{{Game: "Castlevania: Circle of the Moon", OriginalSystem: "Game Boy Advance"}}, Kind: "decomp"})
 	want := "I couldn't work out the supported platforms for " + url + ". Please tell me, e.g. `add this repo to the list " + url +
-		" , a Super Mario 64 recomp for Nintendo 64, for windows, linux and macos` (name every game if it ports several, e.g. `a Doom, Heretic and Hexen recomp from MS-DOS`)."
+		" , a [Game Name] [Kind] for [Original System], for [Platforms]`, where [Kind] is recomp, decomp, reimplementation or toolkit (name every game if it ports several, e.g. `a Doom, Heretic and Hexen recomp from MS-DOS`)."
 	if got := missingInfoText(url, missing, nil); got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}

@@ -162,7 +162,7 @@ func (b *Bot) suggestForkParent(child string, parent forge.Repo) {
 	if mentions != nil {
 		content.Mentions = mentions
 	}
-	resp, err := b.client.SendMessageEvent(ctx, b.logRoom, event.EventMessage, &content)
+	resp, err := b.client.SendMessageEvent(ctx, b.logRoom, event.EventMessage, withButtons(&content, b.promptButtonsFor(ctx, b.logRoom)))
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to suggest the fork parent in the log room")
 		return

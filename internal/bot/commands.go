@@ -232,7 +232,7 @@ func (b *Bot) handleAdd(ctx context.Context, evt *event.Event, text string, inte
 
 	if missing := missingInfo(entry); len(missing) > 0 {
 		markFailed(ctx)
-		b.reply(ctx, evt, missingInfoText(repo.URL(), missing, err))
+		b.sendButtons(ctx, evt, missingInfoText(repo.URL(), missing, err), nil, []button{b.addTemplateButton(repo.URL())})
 		return
 	}
 
@@ -274,8 +274,41 @@ func missingInfoText(repoURL string, missing []string, readErr error) string {
 		why = fmt.Sprintf(" (couldn't read the README: %v)", readErr)
 	}
 	return fmt.Sprintf(
-		"I couldn't work out %s for %s%s. Please tell me, e.g. `add this repo to the list %s , a Super Mario 64 recomp for Nintendo 64, for windows, linux and macos` (name every game if it ports several, e.g. `a Doom, Heretic and Hexen recomp from MS-DOS`).",
-		joinAnd(missing), repoURL, why, repoURL)
+		"I couldn't work out %s for %s%s. Please tell me, e.g. `%s`, where %s is recomp, decomp, reimplementation or toolkit (name every game if it ports several, e.g. `a Doom, Heretic and Hexen recomp from MS-DOS`).",
+		joinAnd(missing), repoURL, why, addTemplate(repoURL), placeholderKind)
+}
+
+// Placeholders in the example add request of missingInfoText, for the moderator
+// to fill in. A request still containing one is ignored (see hasPlaceholder).
+const (
+	placeholderGame      = "[Game Name]"
+	placeholderKind      = "[Kind]"
+	placeholderSystem    = "[Original System]"
+	placeholderPlatforms = "[Platforms]"
+)
+
+// addTemplate is an add request for repoURL with placeholders for its details.
+func addTemplate(repoURL string) string {
+	return fmt.Sprintf("add this repo to the list %s , a %s %s for %s, for %s",
+		repoURL, placeholderGame, placeholderKind, placeholderSystem, placeholderPlatforms)
+}
+
+// hasPlaceholder reports whether text still contains one of addTemplate's
+// placeholders: the example was sent without filling it in.
+func hasPlaceholder(text string) bool {
+	lower := strings.ToLower(text)
+	for _, p := range []string{placeholderGame, placeholderKind, placeholderSystem, placeholderPlatforms} {
+		if strings.Contains(lower, strings.ToLower(p)) {
+			return true
+		}
+	}
+	return false
+}
+
+// addTemplateButton copies addTemplate for repoURL, addressed to the bot so it
+// can be pasted as is in a room the bot takes commands in.
+func (b *Bot) addTemplateButton(repoURL string) button {
+	return copyButton("Copy add request", b.userID.String()+" "+addTemplate(repoURL))
 }
 
 func (b *Bot) handleRemove(ctx context.Context, evt *event.Event, text string, intent *llm.Intent) {
@@ -340,7 +373,7 @@ func (b *Bot) handleRemove(ctx context.Context, evt *event.Event, text string, i
 
 // prompt posts a confirmation message, seeds the OK/Cancel reactions and records the pending action.
 func (b *Bot) prompt(ctx context.Context, evt *event.Event, action string, entry store.Entry, msg string, mentions *event.Mentions) {
-	promptID := b.send(ctx, evt, msg, mentions)
+	promptID := b.sendButtons(ctx, evt, msg, mentions, b.promptButtonsFor(ctx, evt.RoomID))
 	if promptID == "" {
 		return
 	}
