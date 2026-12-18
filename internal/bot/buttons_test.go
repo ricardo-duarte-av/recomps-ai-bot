@@ -138,3 +138,13 @@ func TestHasPlaceholder(t *testing.T) {
 		t.Error("filled template caught")
 	}
 }
+
+func TestOtherGamesButtons(t *testing.T) {
+	b := otherGamesButtons(nil)
+	if b[0].ID != buttonOK || b[0].Label != "Add" || b[1].ID != buttonCancel || b[1].Label != "Dismiss" {
+		t.Errorf("buttons = %+v", b)
+	}
+	if p := promptButtons(nil); p[0].Label != reactOK || p[1].Label != reactCancel {
+		t.Error("relabeling changed the prompt buttons")
+	}
+}

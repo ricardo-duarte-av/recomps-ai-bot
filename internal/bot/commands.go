@@ -377,16 +377,17 @@ func (b *Bot) prompt(ctx context.Context, evt *event.Event, action string, entry
 	if promptID == "" {
 		return
 	}
-	if err := b.promptSent(ctx, evt.RoomID, promptID, evt.Sender, action, entry); err != nil {
+	if err := b.promptSent(ctx, evt.RoomID, promptID, evt.Sender, action, entry, true); err != nil {
 		markFailed(ctx)
 		b.reply(ctx, evt, "Database error, sorry.")
 	}
 }
 
 // promptSent makes promptID, already sent in room, an OK/Cancel prompt for action
-// on entry requested by requestedBy: it saves the pending action, seeds the
-// reactions and pins link-detection prompts.
-func (b *Bot) promptSent(ctx context.Context, room id.RoomID, promptID id.EventID, requestedBy id.UserID, action string, entry store.Entry) error {
+// on entry requested by requestedBy (empty: whoever confirms it): it saves the
+// pending action, seeds the reactions (when seedReactions is set) and pins
+// link-detection prompts.
+func (b *Bot) promptSent(ctx context.Context, room id.RoomID, promptID id.EventID, requestedBy id.UserID, action string, entry store.Entry, seedReactions bool) error {
 	log := zerolog.Ctx(ctx)
 	// A moderator may answer (here, or in another room asking about the same repo)
 	// while the reactions and pin below are still being sent. Registered before the
@@ -406,9 +407,11 @@ func (b *Bot) promptSent(ctx context.Context, room id.RoomID, promptID id.EventI
 		log.Err(err).Msg("Failed to save pending action")
 		return err
 	}
-	for _, key := range []string{reactOK, reactCancel} {
-		if _, err := b.client.SendReaction(ctx, room, promptID, key); err != nil {
-			log.Warn().Err(err).Str("key", key).Msg("Failed to add reaction")
+	if seedReactions {
+		for _, key := range []string{reactOK, reactCancel} {
+			if _, err := b.client.SendReaction(ctx, room, promptID, key); err != nil {
+				log.Warn().Err(err).Str("key", key).Msg("Failed to add reaction")
+			}
 		}
 	}
 	// Pinning open link-detection prompts makes them easy to find from the room's pinned events.

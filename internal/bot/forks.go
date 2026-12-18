@@ -168,7 +168,7 @@ func (b *Bot) suggestForkParent(child string, parent forge.Repo) {
 		return
 	}
 	log.Info().Interface("entry", entry).Msg("Suggested the fork parent in the log room")
-	_ = b.promptSent(ctx, b.logRoom, resp.EventID, b.userID, "add", entry)
+	_ = b.promptSent(ctx, b.logRoom, resp.EventID, b.userID, "add", entry, true)
 }
 
 // forkParentPrompt asks whether to add parent, the repository the listed child

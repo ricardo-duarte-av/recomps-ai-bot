@@ -81,3 +81,29 @@ func TestDetectedPendingAcrossRooms(t *testing.T) {
 		t.Fatalf("GetCachedDetected = %+v, %v", c, err)
 	}
 }
+
+func TestPurgeExpiredReturnsPrompts(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	e := Entry{RepoURL: "https://github.com/x/a", Games: []GameRef{{Game: "A", OriginalSystem: "PS2"}}, Kind: "recomp", OSes: []string{"linux"}}
+	for _, id := range []string{"$old", "$new"} {
+		if err := s.SavePending(ctx, Pending{EventID: id, RoomID: "!r", Action: "add", Entry: e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE pending_actions SET created_at = $1 WHERE event_id = '$old'`,
+		time.Now().Add(-PendingTTL-time.Minute).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	purged, err := s.PurgeExpired(ctx)
+	if err != nil || len(purged) != 1 || purged[0].EventID != "$old" || purged[0].RoomID != "!r" {
+		t.Fatalf("PurgeExpired = %+v, %v", purged, err)
+	}
+	if ok, _ := s.HasPending(ctx, "$new"); !ok {
+		t.Fatal("fresh prompt purged")
+	}
+}

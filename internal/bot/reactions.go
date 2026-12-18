@@ -120,7 +120,7 @@ func (b *Bot) handleAnswer(ctx context.Context, evt *event.Event, promptID id.Ev
 	switch p.Action {
 	case "add":
 		addedBy := p.RequestedBy
-		if e.Detected {
+		if e.Detected || addedBy == "" { // nobody asked: the confirming mod adds it
 			addedBy = evt.Sender.String() // the link poster didn't ask for this; the confirming mod did
 		}
 		// Only brand-new repos are announced, not updates of an existing entry.

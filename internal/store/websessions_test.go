@@ -42,7 +42,7 @@ func TestWebSessions(t *testing.T) {
 	if _, err := s.SessionUser(ctx, session); !errors.Is(err, ErrInvalidToken) {
 		t.Errorf("session still valid after sign-out: %v", err)
 	}
-	if err := s.PurgeExpired(ctx); err != nil {
+	if _, err := s.PurgeExpired(ctx); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -136,7 +136,10 @@ func TestOtherGamesText(t *testing.T) {
 			{Game: "doom", OriginalSystem: "MS-DOS"}, // already listed
 			{Game: "Final Doom", OriginalSystem: "MS-DOS"},
 		}}
-	got := otherGamesText(e)
+	got, all := otherGamesText(e)
+	if len(all) != 3 || all[0].Game != "Doom" || all[1].Game != "Doom II" || all[2].Game != "Final Doom" {
+		t.Errorf("all = %v", all)
+	}
 	want := "**doomport** (https://github.com/a/doomport) is listed for **Doom** from MS-DOS, but its README suggests it may also support **Doom II** and **Final Doom** from MS-DOS. " +
 		"If it does, a moderator can add them with:\n\n```\nadd this repo to the list https://github.com/a/doomport , a recomp of Doom, Doom II and Final Doom from MS-DOS\n```"
 	if got != want {
@@ -144,11 +147,11 @@ func TestOtherGamesText(t *testing.T) {
 	}
 	// Nothing to suggest: no others, all already listed, or a toolkit.
 	e.OtherGames = []store.GameRef{{Game: "DOOM", OriginalSystem: "MS-DOS"}}
-	if got := otherGamesText(e); got != "" {
+	if got, _ := otherGamesText(e); got != "" {
 		t.Errorf("already listed: %q", got)
 	}
 	e.OtherGames, e.Kind = []store.GameRef{{Game: "Doom II", OriginalSystem: "MS-DOS"}}, store.KindToolkit
-	if got := otherGamesText(e); got != "" {
+	if got, _ := otherGamesText(e); got != "" {
 		t.Errorf("toolkit: %q", got)
 	}
 }

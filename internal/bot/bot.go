@@ -183,8 +183,13 @@ func (b *Bot) purgeLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := b.store.PurgeExpired(ctx); err != nil {
+			purged, err := b.store.PurgeExpired(ctx)
+			if err != nil {
 				b.log.Warn().Err(err).Msg("Failed to purge expired pending actions")
+			}
+			// Nobody can answer an expired prompt any more: take its buttons away.
+			for _, p := range purged {
+				b.removeButtons(b.log.WithContext(ctx), id.RoomID(p.RoomID), id.EventID(p.EventID))
 			}
 		}
 	}

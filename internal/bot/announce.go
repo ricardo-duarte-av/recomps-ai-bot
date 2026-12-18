@@ -128,18 +128,18 @@ func (b *Bot) announce(ctx context.Context, e store.Entry, credit string) {
 
 // otherGamesText is the message suggesting games the README says e's repository
 // may also support, or "" when there are none it doesn't already list. It
-// ends with the add request that would list them all.
-func otherGamesText(e store.Entry) string {
+// ends with the add request that would list them all; all are those games.
+func otherGamesText(e store.Entry) (text string, all []store.GameRef) {
 	if e.Kind == store.KindToolkit {
-		return ""
+		return "", nil
 	}
 	others := slices.DeleteFunc(slices.Clone(e.OtherGames), func(g store.GameRef) bool {
 		return g.Game == "" || e.HasGame(g.Game, g.OriginalSystem)
 	})
 	if len(others) == 0 {
-		return ""
+		return "", nil
 	}
-	all := append(slices.Clone(e.Games), others...)
+	all = append(slices.Clone(e.Games), others...)
 	request := fmt.Sprintf("add this repo to the list %s , a %s of %s",
 		e.RepoURL, e.Kind, gamesFrom(all, " from ", func(g store.GameRef) string { return g.Game }, plainText))
 	return fmt.Sprintf("**%s** (%s) is listed for %s, but its README suggests it may also support %s. "+
@@ -147,23 +147,44 @@ func otherGamesText(e store.Entry) string {
 		repoName(e.RepoURL), e.RepoURL,
 		gamesFrom(e.Games, " from ", igdbURLs(nil).bold, plainText),
 		gamesFrom(others, " from ", igdbURLs(nil).bold, plainText),
-		request)
+		request), all
+}
+
+// otherGamesButtons are the Add and Dismiss buttons of an other-games
+// suggestion, which answer it like OK and Cancel.
+func otherGamesButtons(mods []id.UserID) []button {
+	buttons := promptButtons(mods)
+	buttons[0].Label, buttons[1].Label, buttons[1].Style = "Add", "Dismiss", "secondary"
+	return buttons
 }
 
 // suggestOtherGames posts otherGamesText for a newly added entry in the
-// announcements room, if one is configured, without pinging anyone.
+// announcements room, if one is configured, without pinging anyone. Its Add
+// button (MSC4604) adds the games straight away, as a pending add whoever
+// presses it confirms; clients without buttons still show the add request.
 func (b *Bot) suggestOtherGames(ctx context.Context, e store.Entry) {
-	text := otherGamesText(e)
+	text, all := otherGamesText(e)
 	if b.announceRoom == "" || text == "" {
 		return
 	}
+	log := zerolog.Ctx(ctx)
 	content := format.RenderMarkdown(text, true, false)
 	content.Mentions = &event.Mentions{}
-	if _, err := b.client.SendMessageEvent(ctx, b.announceRoom, event.EventMessage, &content); err != nil {
-		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to post other games suggestion")
+	mods, err := b.roomModerators(ctx, b.announceRoom)
+	if err != nil {
+		log.Warn().Err(err).Msg("Couldn't list moderators for the other games buttons; offering them to everyone")
+		mods = nil
+	}
+	resp, err := b.client.SendMessageEvent(ctx, b.announceRoom, event.EventMessage, withButtons(&content, otherGamesButtons(mods)))
+	if err != nil {
+		log.Warn().Err(err).Msg("Failed to post other games suggestion")
 		return
 	}
-	zerolog.Ctx(ctx).Info().Str("repo", e.RepoURL).Interface("other_games", e.OtherGames).Msg("Suggested other games the repo may support")
+	log.Info().Str("repo", e.RepoURL).Interface("other_games", e.OtherGames).Msg("Suggested other games the repo may support")
+	add := store.Entry{RepoURL: e.RepoURL, Games: all, Kind: e.Kind, OSes: e.OSes}
+	if err := b.promptSent(ctx, b.announceRoom, resp.EventID, "", "add", add, false); err != nil {
+		b.removeButtons(ctx, b.announceRoom, resp.EventID)
+	}
 }
 
 // withIGDBImage turns a text message into an image of the IGDB page's game or

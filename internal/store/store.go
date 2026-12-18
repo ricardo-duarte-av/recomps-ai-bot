@@ -668,13 +668,32 @@ func (s *Store) HasPending(ctx context.Context, eventID string) (bool, error) {
 	return n > 0, err
 }
 
-// PurgeExpired removes stale confirmation prompts and web page sign-ins.
-func (s *Store) PurgeExpired(ctx context.Context) error {
-	if _, err := s.DB.Exec(ctx, `DELETE FROM pending_actions WHERE created_at <= $1`, time.Now().Add(-PendingTTL).Unix()); err != nil {
-		return err
+// PurgeExpired removes stale confirmation prompts and web page sign-ins. It
+// returns the prompts removed (event and room IDs only), so their buttons can be
+// taken away.
+func (s *Store) PurgeExpired(ctx context.Context) ([]Pending, error) {
+	rows, err := s.DB.Query(ctx, `DELETE FROM pending_actions WHERE created_at <= $1 RETURNING event_id, room_id`,
+		time.Now().Add(-PendingTTL).Unix())
+	if err != nil {
+		return nil, err
 	}
-	_, err := s.DB.Exec(ctx, `DELETE FROM web_sessions WHERE expires_at <= $1`, time.Now().Unix())
-	return err
+	var purged []Pending
+	for rows.Next() {
+		var p Pending
+		if err := rows.Scan(&p.EventID, &p.RoomID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		purged = append(purged, p)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	_, err = s.DB.Exec(ctx, `DELETE FROM web_sessions WHERE expires_at <= $1`, time.Now().Unix())
+	return purged, err
 }
 
 // Statuses for seen_repos.
