@@ -2,6 +2,8 @@
 (() => {
   const COLS = ["game", "system", "kind", "oses", "url", "extra"];
   const REFRESH_MS = 60_000;
+  // Rendering thousands of rows is slow, so wait for a pause in typing before filtering.
+  const TYPING_MS = 1000;
 
   const $ = (sel) => document.querySelector(sel);
   const table = $("#t");
@@ -434,25 +436,33 @@
   });
 
   let debounce;
+  const applyNow = () => {
+    clearTimeout(debounce);
+    render(); writeState();
+  };
   const onInput = () => {
     clearTimeout(debounce);
-    debounce = setTimeout(() => { render(); writeState(); }, 80);
+    debounce = setTimeout(applyNow, TYPING_MS);
   };
-  globalInput.addEventListener("input", onInput);
-  for (const el of Object.values(filterEls)) el.addEventListener(el.tagName === "SELECT" ? "change" : "input", onInput);
+  for (const el of [globalInput, ...Object.values(filterEls)]) {
+    if (el.tagName === "SELECT") { el.addEventListener("change", applyNow); continue; }
+    el.addEventListener("input", onInput);
+    // Enter skips the wait.
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) applyNow(); });
+  }
 
   for (const b of sortBtns) {
     b.addEventListener("click", () => {
       const col = b.dataset.sort;
       sort = sort.col === col ? { col, dir: -sort.dir } : { col, dir: 1 };
-      render(); writeState();
+      applyNow();
     });
   }
 
   clearBtn.addEventListener("click", () => {
     globalInput.value = "";
     for (const el of Object.values(filterEls)) el.value = "";
-    render(); writeState();
+    applyNow();
     globalInput.focus();
   });
 
